@@ -44,8 +44,10 @@ export const css = `
     --avg-hover-bg: color-mix(in srgb, var(--avg-text) 6%, transparent);
     --avg-selection-bg: color-mix(in srgb, var(--avg-accent) 18%, transparent);
     --avg-selection-border: var(--avg-accent);
-    /* The selection outline while the grid does not have focus. */
-    --avg-selection-border-blurred: var(--avg-text-muted);
+    /* The selection outline while the grid does not have focus. Text blended toward the
+       background rather than --avg-text-muted: muted text is tuned to stay readable, so it stood
+       out as much as the accent (in a dark theme more) and the blurred grid looked focused. */
+    --avg-selection-border-blurred: var(--p-selection-border-blurred, color-mix(in srgb, var(--avg-text) 35%, var(--avg-bg)));
     /* A matched search word. Its own token rather than --avg-accent directly, because it is the
        one place the accent lands on *text* — a host that tints the grid to match its brand can
        need a different colour here than on a border, and cannot say so if the two are one. */

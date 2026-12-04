@@ -2288,7 +2288,7 @@ light default — so the grid looks deliberate on a bare HTML page and matches t
 | `--avg-hover-bg` | — | 6% of `--avg-text` |
 | `--avg-selection-bg` | — | 18% of `--avg-accent` |
 | `--avg-selection-border` | — | `--avg-accent` |
-| `--avg-selection-border-blurred` | — | `--avg-text-muted`. The selection outline while the grid does not have focus. |
+| `--avg-selection-border-blurred` | `--p-selection-border-blurred` | 35% of `--avg-text` over `--avg-bg`. The selection outline while the grid does not have focus — close to the background so it never reads as the focused accent. |
 | `--avg-search-match` | — | `--avg-accent`. A matched search word. Its own token because it is the one place the accent lands on *text*. |
 | `--avg-menu-selection-bg` | `--p-selection-bg` | `--avg-accent`. A menu row is *picked*, so it takes the full selection colour, not the tint a checklist wants. |
 | `--avg-menu-selection-text` | `--p-selection-text` | `#ffffff` |
