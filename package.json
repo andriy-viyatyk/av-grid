@@ -1,6 +1,6 @@
 {
     "name": "av-grid",
-    "version": "2.15.0",
+    "version": "2.15.1",
     "description": "Framework-agnostic virtualized data grid for the DOM. No third-party dependencies. Built for 100k+ rows.",
     "license": "MIT",
     "author": "Andriy Viyatyk (https://github.com/andriy-viyatyk)",
@@ -35,7 +35,7 @@
         "dist"
     ],
     "dependencies": {
-        "av-render-grid": "2.15.0"
+        "av-render-grid": "2.15.1"
     },
     "peerDependencies": {
         "react": ">=18",
