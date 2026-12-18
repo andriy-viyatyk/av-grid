@@ -71,7 +71,14 @@ npm publish -w av-render-grid --access public
 ```
 
 then add the trusted publisher on the new package's settings page, and push the tag. The workflow
-sees the engine version already on npm, skips it, and publishes av-grid. (If npm has since added a
+sees the engine version already on npm, skips it, and publishes av-grid.
+
+**A new trusted publisher must be validated by a publish within about two days.** npm creates the
+connection as *Pending validation* and asks for one publish through it before a deadline shown on
+the settings page. The release that follows the manual first publish skips the engine, so it does
+not count: cut the next patch through the workflow before the deadline (`npm version patch` and
+push — a release with no code change is fine). That is what 2.15.1 was for. If a connection lapses
+anyway, delete it and add it again before the next release, or that release's engine step fails. (If npm has since added a
 way to configure a trusted publisher before the first publish, use that instead and skip the manual
 step.)
 
