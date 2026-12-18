@@ -219,4 +219,4 @@ export type {
 export * from "./types";
 
 /** Bumped on release; `AVGrid.version` and the docs both quote it. */
-export const version = "2.14.1";
+export const version = "2.15.0";
