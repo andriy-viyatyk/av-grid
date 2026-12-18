@@ -3,5 +3,19 @@
   "name": "AVGrid — customization",
   "description": "The seven host customization hooks of phase 6, live, with every documented claim checked in a real browser.",
   "author": "",
-  "repository": ""
+  "repository": "",
+  "permissions": {
+    "execute": false,
+    "service": false,
+    "fileSystem": false,
+    "openExternal": false,
+    "appScripting": false,
+    "network": false,
+    "clipboardRead": true,
+    "camera": false,
+    "microphone": false,
+    "geolocation": false,
+    "notifications": false
+  },
+  "minBridgeVersion": "1.30.0"
 }
