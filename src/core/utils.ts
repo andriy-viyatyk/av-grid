@@ -1,5 +1,5 @@
 /**
- * The handful of helpers AVGrid and RenderGrid actually import from Persephone's
+ * The handful of helpers AVGrid actually imports from Persephone's
  * `core/utils/*` and `shared/utils.ts`. Nothing else from those files is ported — most of
  * what lives there is application code the grid never touches.
  *
@@ -8,7 +8,8 @@
  * - `range`            — ColumnsModel.ts
  * - `toClipboard`      — CopyPasteModel.ts
  * - `memorize`         — avGridUtils.ts, RenderFlexGrid.tsx
- * - `debounce`         — RenderFlexGrid.tsx
+ *
+ * `debounce` moved to the engine package (`av-render-grid`, `core/debounce.ts`), its only user.
  */
 
 export const isNullOrUndefined = (v: unknown): v is null | undefined =>
@@ -29,36 +30,6 @@ export const range = (from: number, to: number): number[] =>
  */
 export function toClipboard(text: string): Promise<void> {
     return navigator.clipboard.writeText(text);
-}
-
-export function debounce<T extends (...args: never[]) => void>(
-    func: T,
-    delay: number,
-    canRun?: () => boolean,
-): ((...args: Parameters<T>) => void) & { cancel: () => void } {
-    let timeoutId: ReturnType<typeof setTimeout> | null = null;
-
-    const debounced = (...args: Parameters<T>) => {
-        const run = () => {
-            if (!canRun || canRun()) {
-                func(...args);
-                return;
-            }
-            // Not ready yet — keep waiting rather than dropping the call.
-            timeoutId = setTimeout(run, delay);
-        };
-
-        if (timeoutId) clearTimeout(timeoutId);
-        timeoutId = setTimeout(run, delay);
-    };
-
-    // `destroy()` must be able to release every pending timer.
-    debounced.cancel = () => {
-        if (timeoutId) clearTimeout(timeoutId);
-        timeoutId = null;
-    };
-
-    return debounced;
 }
 
 /**

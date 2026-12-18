@@ -1,0 +1,22 @@
+/*
+ * Declaration emit for the published engine package.
+ *
+ * Type-checking is the root tsconfig's job (it includes this package's `src`). This config only
+ * emits `dist/*.d.ts` with `src` as the root, so `dist/index.d.ts` lines up with `types` in
+ * package.json. Relative paths in an extended config resolve against the file that sets them,
+ * so `outDir` / `declarationDir` are set again here, or they would point at the root's dist/.
+ */
+{
+    "extends": "../../tsconfig.json",
+    "compilerOptions": {
+        "rootDir": "src",
+        "outDir": "dist",
+        "declarationDir": "dist",
+        "noEmit": false,
+        "types": [],
+        "baseUrl": ".",
+        "paths": {}
+    },
+    "include": ["src"],
+    "exclude": ["src/**/*.test.ts"]
+}

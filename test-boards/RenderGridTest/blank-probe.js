@@ -31,7 +31,7 @@
  *     await window.blank.onBench()        // the same probe against the benchmark's own grid
  */
 
-import { RenderGrid } from "./lib/av-grid.js";
+import { RenderGrid } from "./lib/render-grid.js";
 
 const raf = () => new Promise((resolve) => requestAnimationFrame(resolve));
 const frames = async (n) => {

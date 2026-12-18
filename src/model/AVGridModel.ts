@@ -13,11 +13,9 @@
  * and (from task 12) the open editor. Everything derived lives on `data`.
  */
 
-import { Model } from "../core/observable";
+import { Model, type RenderGridModel, type RerenderInfo } from "av-render-grid";
 import { searchWords } from "../gridUtils";
 import { markSearchWords } from "../highlight";
-import type { RenderGridModel } from "../render/RenderGridModel";
-import type { RerenderInfo } from "../render/types";
 import type { ResolvedOptions } from "../options";
 import type { CellContext, CellEdit, Column, Filter, SortState } from "../types";
 import { AVGridData } from "./AVGridData";

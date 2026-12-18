@@ -629,7 +629,7 @@ That is right for a grid, where every cell is the same shape, and wrong for a **
 not**: a log of text, tables, images and errors would get a cell built for one kind handed to a row
 of another, and rebuilding it costs more than the allocation the pool avoided. So a renderer can
 stamp a cell with an opaque **reuse key** — `p.recycle?.(kind)` and `p.setReuseKey?.(cell, kind)`,
-one line each, [documented in `api.md`](api.md#reuse-keys--when-the-rows-are-not-all-alike). A keyed
+one line each, [documented in the engine's `api.md`](../packages/render-grid/docs/api.md#reuse-keys--when-the-rows-are-not-all-alike). A keyed
 request is served only from cells released under the same key and **misses rather than returning
 something incompatible**.
 

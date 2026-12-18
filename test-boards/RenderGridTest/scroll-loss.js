@@ -19,7 +19,7 @@
  * before the fix and once after — and `board_refresh` wipes anything stored on `window`.
  */
 
-import { RenderGrid } from "./lib/av-grid.js";
+import { RenderGrid } from "./lib/render-grid.js";
 
 const frames = (n) =>
     new Promise((resolve) => {

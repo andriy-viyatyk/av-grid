@@ -46,6 +46,8 @@
     `dist/react.js` imports React by bare name, exactly as a published library should — including
     `react/jsx-runtime`, which the JSX transform adds. With no bundler here, an import map is what
     resolves them; a real project gets the same from its bundler's node_modules resolution.
+    `dist/react.js` loads `dist/av-grid.module.js`, which imports the engine by its package name,
+    `av-render-grid`, so the map points that name at the engine's own build too.
 -->
 <script type="importmap">
 {
@@ -54,7 +56,8 @@
         "react/jsx-runtime": "https://esm.sh/react@19.2.0/jsx-runtime",
         "react-dom": "https://esm.sh/react-dom@19.2.0",
         "react-dom/client": "https://esm.sh/react-dom@19.2.0/client",
-        "av-grid/react": "../dist/react.js"
+        "av-grid/react": "../dist/react.js",
+        "av-render-grid": "../packages/render-grid/dist/render-grid.js"
     }
 }
 </script>

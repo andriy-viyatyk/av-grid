@@ -37,9 +37,7 @@
 import { isChromeColumn, isPinnedLeft, sortAsList } from "./gridUtils";
 import { GroupHeader } from "./view/GroupHeader";
 import { AVGridModel } from "./model/AVGridModel";
-import { RenderGrid } from "./render/RenderGrid";
-import { defaultRowHeight } from "./render/RenderGridModel";
-import type { RenderCellFunc } from "./render/types";
+import { RenderGrid, defaultRowHeight, type RenderCellFunc, type RowAlign } from "av-render-grid";
 import { injectStyles } from "./styles/av-grid.css";
 import { renderDataCell, renderFooterCell } from "./view/DataCell";
 import { renderHeaderCell } from "./view/HeaderCell";
@@ -73,7 +71,6 @@ import type {
 import type { GridSelection } from "./model/FocusModel";
 import type { CopyMode } from "./model/CopyPasteModel";
 import type { AVGridDataChangeEvent } from "./model/AVGridData";
-import type { RowAlign } from "./render/types";
 
 /** Rendered outside the viewport. Four rows absorbs a fast scroll; one column is plenty. */
 const DEFAULT_OVERSCAN_ROW = 4;

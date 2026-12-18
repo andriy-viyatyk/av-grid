@@ -20,7 +20,7 @@
  * element — are tracked per element, so switching between them clears up after the last one.
  */
 
-import type { RenderCellParams, RenderedCell } from "../render/types";
+import type { RenderCellParams, RenderedCell } from "av-render-grid";
 import type { AVGridModel } from "../model/AVGridModel";
 import type { CellContext, Column, TreeColumnOptions } from "../types";
 import { columnDisplayValue, formatDisplayValue, gridBoolean } from "../gridUtils";

@@ -12,6 +12,8 @@ export default defineConfig({
         alias: [
             { find: "av-grid/react", replacement: resolve(import.meta.dirname, "../../src/react/index.ts") },
             { find: "av-grid", replacement: resolve(import.meta.dirname, "../../src/index.ts") },
+            // The engine package, which the grid imports by name (task 77).
+            { find: "av-render-grid", replacement: resolve(import.meta.dirname, "../../packages/render-grid/src/index.ts") },
         ],
     },
 });

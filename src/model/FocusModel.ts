@@ -29,7 +29,7 @@
  */
 
 import { isChromeColumn } from "../gridUtils";
-import type { RenderCell, RerenderInfo } from "../render/types";
+import type { RenderCell, RerenderInfo } from "av-render-grid";
 import type { CellFocus, Column } from "../types";
 import type { AVGridDataChangeEvent } from "./AVGridData";
 import type { AVGridModel } from "./AVGridModel";

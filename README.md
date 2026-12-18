@@ -103,6 +103,22 @@ Without a bundler, point at the files directly:
 The stylesheet is injected on first use and shared by every grid on the page. Pass
 `injectStyles: false` and link `dist/av-grid.css` yourself if you would rather control it.
 
+### Just the engine — `av-render-grid`
+
+The virtualization engine under the grid is its own package,
+[**`av-render-grid`**](packages/render-grid/), built and released from this repository at the same
+version. Use it for anything that scrolls a lot of things without being a data grid: a
+virtualized list, a dropdown, a log view. It is 47 KB (12 KB gzipped), with no stylesheet.
+
+```bash
+npm install av-render-grid
+```
+
+av-grid depends on it and re-exports all of it, so `import { RenderGrid } from "av-grid"` still
+works, and an app that uses both gets one copy of the engine. The single files
+`dist/av-grid.js` and `dist/av-grid.umd.cjs` include the engine, so nothing changes for anyone
+who downloads one of those.
+
 ### React
 
 There is an official wrapper, published as a subpath of this same package. `react` and
@@ -205,6 +221,7 @@ the **[live demo](https://andriy-viyatyk.github.io/av-grid/)**; the source of ea
 | | |
 |---|---|
 | [`docs/api.md`](docs/api.md) | **The complete public surface** — every option, column field, method and callback, the filter API, the keyboard map, the CSS tokens, the DOM contract |
+| [`packages/render-grid/docs/api.md`](packages/render-grid/docs/api.md) | **The engine's API** — `av-render-grid`: `RenderGrid`, reuse keys, measured rows, the cell lifecycle |
 | [`docs/react-api.md`](docs/react-api.md) | **The React API** — `av-grid/react`: the component and props, the update lanes, the instance ref, the filter bar, the non-goals |
 | [`docs/capabilities.md`](docs/capabilities.md) | What each subsystem does and what it measures |
 | [`docs/architecture.md`](docs/architecture.md) | The source tree, file by file |
@@ -216,8 +233,8 @@ the **[live demo](https://andriy-viyatyk.github.io/av-grid/)**; the source of ea
 ```bash
 npm test              # vitest — 737 tests
 npm run typecheck     # tsc --noEmit, strict
-npm run build         # typecheck + lib build to dist/ (ESM + UMD + types + CSS)
-npm run build:board   # bundle src/ into the test boards
+npm run build         # typecheck + both packages: the engine, then the grid (ESM + UMD + types + CSS)
+npm run build:board   # bundle into the test boards (RenderGridTest gets the engine alone)
 ```
 
 Tests sit next to their subject as `*.test.ts`. They run under happy-dom, which does **no layout** —

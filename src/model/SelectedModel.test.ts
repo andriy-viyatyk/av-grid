@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AVGrid } from "../AVGrid";
 import type { AVGridOptions } from "../options";
-import type { RerenderInfo } from "../render/types";
+import type { RerenderInfo } from "av-render-grid";
 import { SELECT_COLUMN_KEY } from "../view/SelectColumn";
 
 /**

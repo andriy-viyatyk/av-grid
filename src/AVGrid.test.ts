@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AVGrid } from "./AVGrid";
 import { version } from "./index";
+import { version as engineVersion } from "av-render-grid";
 import { AVGRID_STYLE_ID } from "./styles/av-grid.css";
 import type { AVGridOptions } from "./options";
 import type { TreeColumnOptions } from "./types";
@@ -1264,6 +1265,22 @@ describe("version", () => {
 
         expect(AVGrid.version).toBe(pkg.version);
         expect(version).toBe(pkg.version);
+    });
+
+    it("is the engine's version too, and the exact one av-grid depends on", () => {
+        // Lockstep (task 77): one `npm version` moves both packages, and av-grid pins the
+        // engine at exactly its own version — scripts/sync-version.mjs keeps all five equal.
+        const read = (path: string) =>
+            JSON.parse(readFileSync(resolve(process.cwd(), path), "utf8")) as {
+                version: string;
+                dependencies?: Record<string, string>;
+            };
+        const pkg = read("package.json");
+        const enginePkg = read("packages/render-grid/package.json");
+
+        expect(enginePkg.version).toBe(pkg.version);
+        expect(engineVersion).toBe(pkg.version);
+        expect(pkg.dependencies?.["av-render-grid"]).toBe(pkg.version);
     });
 });
 

@@ -1,8 +1,12 @@
 # Publish a release to npm, triggered by pushing a version tag.
 #
+# One tag publishes **two packages**, in lockstep (task 77): the engine, `av-render-grid`
+# (packages/render-grid), and then `av-grid`, which depends on the engine at exactly the same
+# version. The engine goes first, so av-grid never names a version npm does not have yet.
+#
 # The whole flow is:
 #
-#     npm version patch          # bumps package.json, syncs src/, commits, tags
+#     npm version patch          # bumps both packages, syncs src/ and the lockfile, commits, tags
 #     git push --follow-tags     # pushes main and the tag — this workflow takes it from here
 #
 # There is no npm token anywhere. Publishing authenticates through OIDC "trusted publishing":
@@ -11,9 +15,12 @@
 # It also produces a provenance attestation, so the tarball on npm is publicly linked to the
 # commit and the run that built it.
 #
-# Setup, once, on npmjs.com → the av-grid package → Settings → Trusted Publisher:
+# Setup, once per package, on npmjs.com → the package (av-grid, av-render-grid) → Settings →
+# Trusted Publisher:
 #   Organization or user: andriy-viyatyk    Repository: av-grid
 #   Workflow filename:    release.yml       Environment: (leave empty)
+# A trusted publisher can only be attached to a package that exists, so av-render-grid's first
+# version is published by hand — see docs/releasing.md.
 #
 # Note that this file is read from the *tagged commit*, not from main — so a change to the
 # release process only takes effect for tags created after it is merged.
@@ -49,25 +56,39 @@ jobs:
 
             - run: npm ci
 
-            # A tag that disagrees with the manifest would publish a version nobody asked for.
-            # `npm version` makes them agree; this proves it for tags made any other way.
-            - name: The tag must match package.json
+            # A tag that disagrees with the manifests would publish a version nobody asked for.
+            # `npm version` makes them agree; this proves it for tags made any other way —
+            # both packages, and av-grid's exact dependency on the engine.
+            - name: The tag must match both packages
               run: |
                   tag="${GITHUB_REF_NAME#v}"
                   pkg="$(node -p 'require("./package.json").version')"
-                  if [ "$tag" != "$pkg" ]; then
-                      echo "::error::tag $GITHUB_REF_NAME says $tag, package.json says $pkg"
+                  engine="$(node -p 'require("./packages/render-grid/package.json").version')"
+                  dep="$(node -p 'require("./package.json").dependencies["av-render-grid"]')"
+                  if [ "$tag" != "$pkg" ] || [ "$tag" != "$engine" ] || [ "$tag" != "$dep" ]; then
+                      echo "::error::tag $GITHUB_REF_NAME says $tag; av-grid is $pkg, av-render-grid is $engine, av-grid depends on $dep"
                       exit 1
                   fi
-                  echo "publishing $pkg"
+                  echo "publishing av-render-grid and av-grid $pkg"
 
-            # The suite includes the test that AVGrid.version, the version export and
-            # package.json all agree, so a missed sync-version fails here.
+            # The suite includes the tests that every version string of both packages and the
+            # dependency agree, so a missed sync-version fails here.
             - run: npm test
 
             - run: npm run build
 
-            - name: Publish
+            # Engine first. Skipped when this version is already on npm, so a run that published
+            # the engine and then failed on av-grid can simply be re-run.
+            - name: Publish av-render-grid
+              run: |
+                  ver="$(node -p 'require("./packages/render-grid/package.json").version')"
+                  if [ "$(npm view "av-render-grid@$ver" version 2>/dev/null)" = "$ver" ]; then
+                      echo "av-render-grid@$ver is already on npm; not publishing it again"
+                  else
+                      npm publish -w av-render-grid --provenance --access public
+                  fi
+
+            - name: Publish av-grid
               run: npm publish --provenance --access public
 
             - name: Create the GitHub release

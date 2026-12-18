@@ -6,10 +6,12 @@
  * would ship the grid twice to anyone importing both entries, and give them two module instances
  * whose injected stylesheets and `instanceof` checks disagree.
  *
- * `output.paths` rewrites the bare `av-grid` specifier to `./av-grid.js`, so the published
+ * `output.paths` rewrites the bare `av-grid` specifier to `./av-grid.module.js`, so the published
  * `dist/react.js` imports its sibling instead of resolving the package by name — which would
  * otherwise send a bundler back through `exports` and, in a monorepo or with a duplicated
- * install, potentially to a different copy.
+ * install, potentially to a different copy. It must be the **module** build, the file the
+ * `"."` export's `import` condition names: importing the self-contained `av-grid.js` instead
+ * would give an app two grids (and two engines) whenever it also imports `av-grid`.
  */
 
 import { defineConfig } from "vite";
@@ -29,7 +31,7 @@ export default defineConfig({
         rollupOptions: {
             external,
             output: {
-                paths: { "av-grid": "./av-grid.js" },
+                paths: { "av-grid": "./av-grid.module.js" },
             },
         },
         sourcemap: true,

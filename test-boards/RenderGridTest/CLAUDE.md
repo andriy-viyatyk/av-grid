@@ -12,7 +12,7 @@ the render path** and append a row to [`tasks/benchmark-results.md`](../../tasks
 ## Run it
 
 ```
-npm run build:board          # from C:\projects\av-grid — bundles src/ into this board's lib/
+npm run build:board          # from C:\projects\av-grid — bundles the engine package into this board's lib/
 ```
 
 Then open the board in Persephone and click **Run benchmark**. After editing board files, apply
@@ -227,7 +227,7 @@ between the scroll **movement** and the **event**, which is the browser's, not t
 | `after-paint.js` | The after-paint / live-layout rig, `window.afterPaint` — see above |
 | `blank-probe.js` | The blank probe, `window.blank` — see above |
 | `style.css` | Board chrome + the grid's own cell styling (`.avg-cell`) |
-| `lib/av-grid.js` | **Build artifact** — the bundled library. Gitignored |
+| `lib/render-grid.js` | **Build artifact** — the engine package (`av-render-grid`) alone, from `packages/render-grid`. Gitignored. The board loads only the engine: it is the proof that an engine-only consumer works |
 
 ## How it works
 

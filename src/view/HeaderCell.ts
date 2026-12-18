@@ -15,7 +15,7 @@
  */
 
 import { isChromeColumn, isPinnedLeft, sortAsList } from "../gridUtils";
-import type { RenderCellParams, RenderedCell } from "../render/types";
+import type { RenderCellParams, RenderedCell } from "av-render-grid";
 import type { AVGridModel } from "../model/AVGridModel";
 import { filterIcon, sortAscIcon, sortDescIcon } from "./icons";
 import { appendClass, applyCellStyle, setText } from "./cellDom";

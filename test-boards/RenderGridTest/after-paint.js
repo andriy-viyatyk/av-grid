@@ -22,7 +22,7 @@
  * the two rigs cannot drift apart on how a scratch grid is built.
  */
 
-import { RenderGrid } from "./lib/av-grid.js";
+import { RenderGrid } from "./lib/render-grid.js";
 
 const frames = (n) =>
     new Promise((resolve) => {

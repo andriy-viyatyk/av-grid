@@ -10,23 +10,33 @@ git push --follow-tags # pushes main and the tag; the tag starts the release
 That is the whole procedure. The rest of this page is what those two commands set in motion, and
 what to do when something goes wrong.
 
+**One release publishes two packages** (since task 77): the engine, `av-render-grid`
+(`packages/render-grid/`), and `av-grid`. They always carry the **same version**, and av-grid
+depends on exactly the engine of its own version. A release that changes only one of them still
+publishes both; that is the price of never having a compatibility matrix.
+
 ## What each step does
 
 **`npm version <patch|minor|major>`** bumps `package.json`, then runs the `version` lifecycle
 script, which is [`scripts/sync-version.mjs`](../scripts/sync-version.mjs) followed by a `git add`.
-That script copies the new version into the two constants in `src/` that quote it —
-`AVGrid.version` and the `version` export — and staging them means the sync lands in the same
-commit as the bump rather than trailing behind it. npm then commits and creates the tag.
+That script copies the new version everywhere else it is quoted — `AVGrid.version` and the
+`version` export in `src/`, the engine's `package.json` and its `version` export, and av-grid's
+`dependencies["av-render-grid"]` — then refreshes `package-lock.json`, which records the
+workspace's version (a stale lockfile makes the workflow's `npm ci` fail). Staging all of it means
+the sync lands in the same commit as the bump rather than trailing behind it. npm then commits and
+creates the tag.
 
-The two constants are string literals rather than a read of `package.json` because the library
-ships to a browser, where the manifest may not be resolvable at runtime. A test asserts all three
-agree, so a version that was bumped in only one place fails the suite instead of shipping a bundle
+The constants are string literals rather than a read of `package.json` because the libraries
+ship to a browser, where the manifest may not be resolvable at runtime. Tests assert every copy
+agrees, so a version that was bumped in only one place fails the suite instead of shipping a bundle
 that misreports itself.
 
 **`git push --follow-tags`** pushes the branch and any tags on it. The tag is what matters:
 [`.github/workflows/release.yml`](../.github/workflows/release.yml) triggers on `v*` and does the
-rest — checks the tag against `package.json`, runs the full suite, builds, publishes to npm with a
-provenance attestation, and creates the GitHub release with generated notes.
+rest — checks the tag against both manifests and the dependency, runs the full suite, builds,
+publishes **the engine first and then av-grid** to npm with provenance attestations, and creates the
+GitHub release with generated notes. The engine step is skipped when that version is already on
+npm, so a run that published the engine and then failed on av-grid can simply be re-run.
 
 **Watch it:** `gh run watch` — or the Actions tab. If the workflow fails, nothing was published;
 see *Recovering* below.
@@ -38,8 +48,8 @@ file in this repository*, and mints a short-lived credential per run. No `NPM_TO
 so there is nothing to leak and nothing to rotate — which also sidesteps npm's ongoing restriction
 of tokens that bypass 2FA.
 
-The configuration lives on npmjs.com, under the `av-grid` package → **Settings → Trusted
-Publisher**:
+The configuration lives on npmjs.com, under **each** package (`av-grid` and `av-render-grid`) →
+**Settings → Trusted Publisher**, with the same values for both:
 
 | Field | Value |
 |---|---|
@@ -48,6 +58,22 @@ Publisher**:
 | Repository | `av-grid` |
 | Workflow filename | `release.yml` |
 | Environment | *(empty)* |
+
+**The engine's first version is published by hand.** npm attaches a trusted publisher to a package
+that exists, and `av-render-grid` does not exist until its first release. So, once, before pushing
+the first tag that contains it:
+
+```bash
+npm login                                   # as the maintainer
+npm run build
+npm publish -w av-render-grid --dry-run     # review the file list
+npm publish -w av-render-grid --access public
+```
+
+then add the trusted publisher on the new package's settings page, and push the tag. The workflow
+sees the engine version already on npm, skips it, and publishes av-grid. (If npm has since added a
+way to configure a trusted publisher before the first publish, use that instead and skip the manual
+step.)
 
 Two consequences worth knowing:
 
@@ -81,17 +107,26 @@ git push --follow-tags
 npm allows unpublishing only within 72 hours, and the number can never be reused afterwards either
 way. Do not try to republish it. Ship the fix as the next patch version.
 
+**The engine published, av-grid did not.** If nothing in the code needs to change (a transient npm
+or network failure), re-run the workflow: the engine step sees its version on npm and skips it. If
+the fix needs a commit, that version number is spent for **both** packages — lockstep means
+av-grid cannot ship it with a different engine — so ship the fix as the next patch, which publishes
+both again.
+
 **The release published but the GitHub release is missing.** Only the last step failed; create it
 by hand with `gh release create v2.0.1 --generate-notes --verify-tag`.
 
 ## Publishing by hand
 
 Only if Actions is unavailable. It needs `npm login` as `viyatyk`, and it produces **no provenance
-attestation**, so prefer the workflow.
+attestation**, so prefer the workflow. The engine goes first — av-grid's dependency names its
+version.
 
 ```bash
 npm test && npm run build
-npm publish --dry-run     # review the file list and the tarball size first
+npm publish -w av-render-grid --dry-run   # review both file lists and tarball sizes first
+npm publish --dry-run
+npm publish -w av-render-grid --access public
 npm publish
 ```
 
@@ -104,6 +139,7 @@ is still the step that catches a `files` mistake before it is permanent.
   `https://cdn.jsdelivr.net/npm/av-grid@<version>/dist/av-grid.js`. That URL is where an agent
   downloads the file to vendor a frozen copy into a Persephone board's `lib/`; a board's CSP
   forbids loading it remotely at runtime.
+  The engine alone is at `https://cdn.jsdelivr.net/npm/av-render-grid@<version>/dist/render-grid.js`.
 - **If the render path changed**, the benchmark row in
   [`../tasks/benchmark-results.md`](../tasks/benchmark-results.md) should already exist — it is
   required at change time, not at release time.

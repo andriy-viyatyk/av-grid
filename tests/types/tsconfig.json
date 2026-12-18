@@ -6,7 +6,8 @@
         "baseUrl": "../..",
         "paths": {
             "av-grid": ["./dist/index.d.ts"],
-            "av-grid/react": ["./dist/react/index.d.ts"]
+            "av-grid/react": ["./dist/react/index.d.ts"],
+            "av-render-grid": ["./packages/render-grid/dist/index.d.ts"]
         }
     },
     "include": ["./*.ts", "./*.tsx"]

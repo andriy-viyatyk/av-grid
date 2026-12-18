@@ -6,7 +6,7 @@ real browser, real layout, driveable through the Persephone MCP tools.
 
 | Board | What it is for |
 |---|---|
-| [`RenderGridTest/`](../test-boards/RenderGridTest/CLAUDE.md) | The engine alone, with a stub cell renderer. The 100k-row performance gate. `window.bench` |
+| [`RenderGridTest/`](../test-boards/RenderGridTest/CLAUDE.md) | The engine alone — the `av-render-grid` package, built into `lib/render-grid.js` — with a stub cell renderer. The 100k-row performance gate. `window.bench` |
 | [`AVGridBoard/`](../test-boards/AVGridBoard/CLAUDE.md) | The whole grid: `AVGrid.create()`, inference, sorting, resize, reorder, theming. `window.avg` |
 | [`CustomizationBoard/`](../test-boards/CustomizationBoard/CLAUDE.md) | The seven host hooks, and whether the docs are true: 20 pass/fail claims. `window.custom` |
 | [`ReactApp/`](../test-boards/ReactApp/CLAUDE.md) | The `av-grid/react` wrapper under a real React 19. **A Vite app, not a board** — `npm run dev` there, then `open_url`. `window.__grid` |

@@ -22,8 +22,34 @@ av-grid/
         boards.md                ← running and creating the test boards
     scripts/
         build-css.mjs            ← emits dist/av-grid.css from the stylesheet module
-    src/
-        index.ts                 ← public entry point
+        sync-version.mjs         ← `npm version` hook: every version string of both packages, the lockfile
+    vite.config.ts               ← dist/av-grid.js + .umd.cjs: self-contained, the engine bundled in
+    vite.config.module.ts        ← dist/av-grid.module.js: the bundler build, engine external
+    vite.config.react.ts         ← dist/react.js: imports ./av-grid.module.js
+    packages/
+        render-grid/             ← the engine as its own package, `av-render-grid` (task 77)
+            package.json         ← lockstep version; av-grid depends on exactly this version
+            vite.config.ts       ← dist/render-grid.js + .umd.cjs (global AVRenderGrid)
+            README.md            ← the npm page
+            docs/api.md          ← the engine's complete public surface
+            src/
+                index.ts         ← the engine's entry point
+                render/          ← the virtualization engine
+                    types.ts             ← RerenderInfo and friends
+                    renderInfo.ts        ← visible-window geometry (pure, no DOM)
+                    rerender-check.ts    ← dirty-set computation (pure, no DOM)
+                    RenderGridModel.ts   ← scroll, resize, dirty-set merging
+                    RenderGrid.ts        ← the DOM shell: nine regions + rAF paint loop
+                    CellPool.ts          ← element recycling, optionally keyed by cell kind
+                measured/        ← measured row heights: an opt-in companion over the engine
+                    MeasuredRowHeights.ts ← height policy; no DOM, so it unit-tests without a browser
+                    MeasuredRowGrid.ts   ← DOM observation + the RenderGrid it owns
+                core/
+                    observable.ts        ← replaces TComponentModel / TComponentState
+                    AsyncRef.ts          ← awaitable ref, so scrollTo() works before mount
+                    debounce.ts          ← internal; MeasuredRowHeights' per-row debounce
+    src/                         ← av-grid; imports the engine as `av-render-grid`, never by path
+        index.ts                 ← public entry point; re-exports the engine's names explicitly
         AVGrid.ts                ← AVGrid.create() — the façade wiring models to the engine
         options.ts               ← AVGridOptions, the surface an agent writes by hand
         validate.ts              ← loud validation + inference for the minimum call
@@ -68,27 +94,15 @@ av-grid/
         styles/
             av-grid.css.ts       ← the whole stylesheet; single source of truth
         core/                    ← framework-free primitives replacing Persephone's React deps
-            observable.ts        ← replaces TComponentModel / TComponentState
             events.ts            ← typed event channel
-            AsyncRef.ts          ← awaitable ref, so scrollTo() works before mount
             csv.ts               ← dependency-free CSV/TSV for the clipboard
             utils.ts             ← the few helpers the grid actually uses
-        render/                  ← the virtualization engine
-            types.ts             ← RerenderInfo and friends
-            renderInfo.ts        ← visible-window geometry (pure, no DOM)
-            rerender-check.ts    ← dirty-set computation (pure, no DOM)
-            RenderGridModel.ts   ← scroll, resize, dirty-set merging
-            RenderGrid.ts        ← the DOM shell: nine regions + rAF paint loop
-            CellPool.ts          ← element recycling, optionally keyed by cell kind
-        measured/                ← measured row heights: an opt-in companion over the engine
-            MeasuredRowHeights.ts ← height policy; no DOM, so it unit-tests without a browser
-            MeasuredRowGrid.ts   ← DOM observation + the RenderGrid it owns
         react/                   ← the `av-grid/react` entry; imports the core by package name
             index.ts             ← the subpath's whole surface: two components, two prop types
             AVGridReact.tsx      ← create/destroy in a layout effect + the three update lanes
             AVGridFilterBar.tsx  ← the detached filter bar, mounted when the instance arrives
     test-boards/                 ← Persephone boards used to run and debug the grid
-        RenderGridTest/          ← the engine alone: the 100k-row performance harness
+        RenderGridTest/          ← the engine package alone (lib/render-grid.js): the 100k-row harness
         AVGridBoard/             ← the whole grid: rendering, interaction, theming
         CustomizationBoard/      ← the host hooks: every documented claim, checked
         ReactApp/                ← the React wrapper under a real React 19 (a Vite app, not a board)
@@ -97,9 +111,16 @@ av-grid/
 ```
 
 Tests sit next to their subject as `*.test.ts`. Everything runs in the node environment except
-`RenderGrid.test.ts`, `AVGrid.test.ts`, `measured/MeasuredRowGrid.test.ts` and
+`RenderGrid.test.ts`, `AVGrid.test.ts`, `MeasuredRowGrid.test.ts` and
 `react/AVGridReact.test.tsx`, which need a DOM and opt into happy-dom with a per-file
 `// @vitest-environment happy-dom` docblock.
+
+**The engine is its own package, and the grid reaches it only by name.** Every grid file imports
+`av-render-grid`; the aliases in `vite.config.ts` and `tsconfig.json` point that name at the
+engine's source, so tests and boards need no build step, while declaration emit
+(`tsconfig.build.json`) and `vite.config.module.ts` see the real package boundary. The engine never
+imports from the grid. Its entry is a superset of what av-grid re-exports: `getLength` / `getStarts`
+(used by `GroupHeader`) are exported by the engine only, so av-grid's public list did not change.
 
 **`measured/` is deliberately outside `render/`.** It is composed *over* the engine rather than
 being part of it: it constructs a `RenderGrid`, supplies its `rowHeight` and wraps its

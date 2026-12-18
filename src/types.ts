@@ -19,7 +19,7 @@
  */
 
 import type { GridSelection, SelectedCount } from "./model/FocusModel";
-import type { Percent, RenderCellParams } from "./render/types";
+import type { Percent, RenderCellParams } from "av-render-grid";
 
 export type { Percent };
 

@@ -4,7 +4,7 @@ Everything else in av-grid is ordinary code. These three are not — each is eas
 change that looks like a cleanup, and breaking any one costs the project its reason to exist.
 
 [`CLAUDE.md`](../CLAUDE.md) states the rules; this file records *why* each one exists and what it
-cost to learn. Read it before changing anything under `src/render/` or `src/view/`.
+cost to learn. Read it before changing anything under `packages/render-grid/src/render/` (the engine, `av-render-grid`) or `src/view/`.
 
 ---
 

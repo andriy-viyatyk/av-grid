@@ -16,7 +16,7 @@
 
 import { isChromeColumn } from "../gridUtils";
 import type { AVGridModel } from "../model/AVGridModel";
-import type { RenderGrid } from "../render/RenderGrid";
+import type { RenderGrid } from "av-render-grid";
 import { SELECT_COLUMN_KEY } from "./SelectColumn";
 import { showFilterPopover } from "./FilterPopover";
 import { gridContextMenuEvent, showGridContextMenu } from "./ContextMenu";

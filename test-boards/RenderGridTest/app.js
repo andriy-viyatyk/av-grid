@@ -10,14 +10,14 @@
  * browser_evaluate instead of clicking.
  */
 
-import { RenderGrid } from "./lib/av-grid.js";
+import { RenderGrid } from "./lib/render-grid.js";
 
 const el = (id) => document.getElementById(id);
 const statusEl = el("status");
 const liveEl = el("live");
 const resultsEl = el("results");
 
-/** @type {import("./lib/av-grid.js").RenderGrid | undefined} */
+/** @type {import("./lib/render-grid.js").RenderGrid | undefined} */
 let grid;
 let rows = [];
 let columns = [];

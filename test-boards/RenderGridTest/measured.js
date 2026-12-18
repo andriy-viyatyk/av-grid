@@ -17,7 +17,7 @@
  *   window.measured.cost()         measured path against fixed height, same rows, same host
  */
 
-import { MeasuredRowGrid, RenderGrid } from "./lib/av-grid.js";
+import { MeasuredRowGrid, RenderGrid } from "./lib/render-grid.js";
 
 const WORDS = [
     "alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta",

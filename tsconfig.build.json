@@ -5,13 +5,21 @@
  * common root the project directory, so declarations would land in `dist/src/index.d.ts` while
  * `package.json` points `types` at `dist/index.d.ts`. This config narrows the input to `src`
  * alone, minus the tests, so `rootDir` is `src` and the paths line up.
+ *
+ * `av-render-grid` resolves to the engine's *built* declarations, not its source: source would
+ * sit outside `rootDir`. The root `build` script builds the engine first. The emitted files keep
+ * the bare `av-render-grid` specifier, which a consumer resolves through the dependency.
  */
 {
     "extends": "./tsconfig.json",
     "compilerOptions": {
         "rootDir": "src",
         "noEmit": false,
-        "types": ["node"]
+        "types": ["node"],
+        "paths": {
+            "av-grid": ["./src/index.ts"],
+            "av-render-grid": ["./packages/render-grid/dist/index.d.ts"]
+        }
     },
     "include": ["src"],
     "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx"]

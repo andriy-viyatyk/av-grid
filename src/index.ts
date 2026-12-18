@@ -8,8 +8,9 @@
  * const grid = AVGrid.create("#host", { rows });
  * ```
  *
- * Everything under it stays exported, because the virtualization engine is useful on its own
- * — the benchmark harness in `test-boards/` drives `RenderGrid` directly, with no grid on top.
+ * Everything under it stays exported. The virtualization engine (`RenderGrid` and friends) is
+ * its own package, `av-render-grid`, re-exported here unchanged; a host that needs only the
+ * engine can depend on that package instead.
  *
  * Everything reachable from this file is public API and documented. Everything else is
  * internal and may change without notice.
@@ -130,27 +131,21 @@ export {
     validateFilters,
 } from "./validate";
 
-// --- the engine -----------------------------------------------------------
+// --- the engine: re-exported from `av-render-grid` ------------------------
+//
+// The engine is its own package (packages/render-grid), versioned in lockstep with this one.
+// This list is deliberately explicit — it is av-grid's public surface, and a name the engine
+// adds later is not exported here until it is chosen to be. `getLength` / `getStarts` are
+// engine-only.
 
-export { RenderGrid } from "./render/RenderGrid";
-export type {
-    RenderGridShellOptions,
-    RenderGridStats,
-} from "./render/RenderGrid";
+export { RenderGrid } from "av-render-grid";
+export type { RenderGridShellOptions, RenderGridStats } from "av-render-grid";
 
-export {
-    RenderGridModel,
-    defaultRowHeight,
-    defaultColumnWidth,
-} from "./render/RenderGridModel";
-export type {
-    RenderGridOptions,
-    RenderGridElements,
-    RenderGridState,
-} from "./render/RenderGridModel";
+export { RenderGridModel, defaultRowHeight, defaultColumnWidth } from "av-render-grid";
+export type { RenderGridOptions, RenderGridElements, RenderGridState } from "av-render-grid";
 
-export { CellPool } from "./render/CellPool";
-export type { CellPoolStats } from "./render/CellPool";
+export { CellPool } from "av-render-grid";
+export type { CellPoolStats } from "av-render-grid";
 
 export {
     calcRenderInfo,
@@ -159,38 +154,68 @@ export {
     calcScrollOffsetY,
     renderInfoInitialState,
     whiteSpace,
-} from "./render/renderInfo";
-export { prepareRerender } from "./render/rerender-check";
+    prepareRerender,
+} from "av-render-grid";
 
 // --- measured row heights (opt-in companion over the engine) ---------------
 
-export { MeasuredRowGrid } from "./measured/MeasuredRowGrid";
+export {
+    MeasuredRowGrid,
+    MeasuredRowHeights,
+    MEASURED_ROW_DEBOUNCE_MS,
+    DEFAULT_MIN_ROW_HEIGHT,
+} from "av-render-grid";
 export type {
     MeasuredRowGridOptions,
     MeasuredRowCellFunc,
     MeasuredRowCellParams,
-} from "./measured/MeasuredRowGrid";
-export {
-    MeasuredRowHeights,
-    MEASURED_ROW_DEBOUNCE_MS,
-    DEFAULT_MIN_ROW_HEIGHT,
-} from "./measured/MeasuredRowHeights";
-export type {
     MeasuredRowHeightOptions,
     MeasuredRowGeometry,
-} from "./measured/MeasuredRowHeights";
+} from "av-render-grid";
 
 // --- primitives -----------------------------------------------------------
 
-export { Observable, Model } from "./core/observable";
-export type { Unsubscribe, Listener, StateUpdate } from "./core/observable";
-export { AsyncRef } from "./core/AsyncRef";
+export { Observable, Model, AsyncRef } from "av-render-grid";
+export type { Unsubscribe, Listener, StateUpdate } from "av-render-grid";
 export { Subscription } from "./core/events";
 export type { SubscriptionCallback, SubscriptionHandle } from "./core/events";
 export { recordsToCsv, csvToRecords } from "./core/csv";
 export type { CsvStringifyOptions } from "./core/csv";
 
-export * from "./render/types";
+// The engine's types (its render/types.ts), all of them.
+export type {
+    RenderedCell,
+    RenderInfoObject,
+    RenderCellKey,
+    RenderInfoCellObject,
+    RenderRange,
+    RenderCell,
+    RenderPoint,
+    RenderSize,
+    RenderSizeOptional,
+    Percent,
+    ElementLength,
+    RenderCellMap,
+    RowAlign,
+    RenderRect,
+    RenderLength,
+    AdjustRenderRangeFunc,
+    CellStyle,
+    RerenderInfoPrepared,
+    RerenderInfo,
+    RenderedRange,
+    RenderInnerSize,
+    RenderInput,
+    RenderInputPrepared,
+    RecycleFunc,
+    CellReuseKey,
+    SetReuseKeyFunc,
+    RenderCellParams,
+    RenderCellFunc,
+    RenderData,
+    CalcRenderInfoInput,
+} from "av-render-grid";
+
 export * from "./types";
 
 /** Bumped on release; `AVGrid.version` and the docs both quote it. */

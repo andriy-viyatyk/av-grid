@@ -22,7 +22,7 @@
  *    any of them draws. See `RerenderInfo.fromRow`.
  */
 
-import { debounce } from "../core/utils";
+import { debounce } from "../core/debounce";
 import { defaultRowHeight } from "../render/RenderGridModel";
 import type { ElementLength, RerenderInfo } from "../render/types";
 

@@ -25,8 +25,18 @@
         // Before `dist/` exists there is nothing to resolve, hence the mapping back to source.
         "baseUrl": ".",
         "paths": {
-            "av-grid": ["./src/index.ts"]
+            "av-grid": ["./src/index.ts"],
+            // The engine package, type-checked from source like the grid.
+            "av-render-grid": ["./packages/render-grid/src/index.ts"]
         }
     },
-    "include": ["src", "bench", "vite.config.ts", "vite.config.react.ts"]
+    "include": [
+        "src",
+        "bench",
+        "packages/render-grid/src",
+        "vite.config.ts",
+        "vite.config.module.ts",
+        "vite.config.react.ts",
+        "packages/render-grid/vite.config.ts"
+    ]
 }

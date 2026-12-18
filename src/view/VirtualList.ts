@@ -30,8 +30,7 @@
  * overwrite is kept on an element.
  */
 
-import { RenderGrid } from "../render/RenderGrid";
-import type { RenderCellParams, RowAlign } from "../render/types";
+import { RenderGrid, type RenderCellParams, type RowAlign } from "av-render-grid";
 import { searchWords } from "../gridUtils";
 import { applyCellStyle, setText } from "./cellDom";
 import { checkedIcon, indeterminateIcon, uncheckedIcon } from "./icons";

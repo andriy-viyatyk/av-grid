@@ -31,7 +31,7 @@ decision logs in `plan-done-01.md` … `plan-done-19.md`** — every one of them
 | 74 | Public subscription to popover open/close transitions | ✅ Done |
 | 75 | A grid created in a host that is not displayed fills the host once it is shown, instead of keeping the 400px fallback for good | ✅ Done |
 | 76 | The first click on an element returned by `render`, in a row that is not selected yet, reaches `onCellClick`: a repaint keeps an equal render node instead of replacing it | ✅ Done |
-| 77 | The engine as its own package, `av-render-grid`, built and published from this repo; `av-grid` depends on it | 📝 Planned — decisions D1–D6 to confirm |
+| 77 | The engine as its own package, `av-render-grid`, built and published from this repo; `av-grid` depends on it | ✅ Implemented — not yet released (next: `npm version minor` → 2.15.0; the engine's first publish is manual, see `docs/releasing.md`) |
 
 ## Task 77 — the engine as its own package
 
@@ -87,7 +87,7 @@ To `packages/render-grid/src/`, with `git mv` so `git log --follow` keeps the hi
 styled by `av-grid.css`, with `avg-` classes and the grid's icons. The engine stays style-free. See
 open question Q1.
 
-### Decisions to confirm before implementing
+### Decisions (confirmed by the author, 2026-12-18)
 
 | # | Proposal | Why | Alternative |
 |---|---|---|---|
@@ -180,6 +180,28 @@ open question Q1.
 - One `npm version minor` bumps both manifests, the engine's dependency entry and the lockfile in
   one commit, and the tag's release run publishes both packages.
 
+### What was verified (2026-12-18)
+
+- `npm test`: 34 files, 1,294 tests (the engine's tests run from `packages/render-grid/src/`, plus a
+  new lockstep-version test). `npm run typecheck` and `npm run build` pass.
+- `dist/index.d.ts` and `dist/react/index.d.ts` export exactly the names 2.14.1 did (224 and 9),
+  diffed by a TypeScript-compiler script against a build of the previous commit.
+- `dist/av-grid.js` and `.umd.cjs` contain the engine and never name `av-render-grid`;
+  `dist/av-grid.module.js` imports it and contains no engine code; `dist/react.js` imports
+  `./av-grid.module.js`.
+- Both tarballs (`npm pack`) installed into an empty project: one engine copy; in ESM
+  `av-grid.RenderGrid === av-render-grid.RenderGrid` and the `Model` class is shared; the UMD
+  build keeps its own copy, as designed; a strict consumer typecheck passes.
+- `npm version minor` in a scratch copy of the repo: one commit with both manifests, both
+  `version` constants, the dependency and the lockfile at 2.15.0, tagged; `npm ci` accepts the
+  lockfile; the workflow's tag check passes.
+- Browser: RenderGridTest from the engine package alone, AVGridBoard from the self-contained file,
+  the ReactApp from source, and `examples/12-react.html` from the built files (import map →
+  `react.js` → `av-grid.module.js` → `render-grid.js`), all rendering with no console errors.
+  Benchmark row 2026-12-18: unmoved.
+- **Not verifiable before a release:** the two workflows themselves (`release.yml`, `pages.yml`);
+  both parse as YAML and their shell steps were run locally.
+
 ### Open questions
 
 - **Q1 — should `VirtualList` (and perhaps `Popover`) move too?** A form library's combobox wants
@@ -224,6 +246,14 @@ open question Q1.
 | 72.4 — `<AVGridFilterBar>` passes the current `pinned` to `createFilterBar` | The bar is created in the render after the grid instance arrives; the `pinned` effect had already run against no bar on the first render, so pinned chips given from the start never appeared until the prop changed. Caught by the ported React test | — |
 | 75.1 — after the constructor's one-frame re-check still reads a zero-height host, a `ResizeObserver` on the host waits for the first non-zero height, applies the same fill (`100%`, `checkSize()`), and disconnects; `destroy()` disconnects it too | A host that is not displayed at create time — an inactive tab, a collapsed side panel — is still zero a frame later, and the grid kept the 400px fallback for its whole life: it neither filled the host nor followed it when resized. Reported from a consumer's side panel (host 494px, grid 400px). The fill rule itself is unchanged; only how long the grid waits for it | Not on the render path: one observer per grid, only while its host has never been displayed |
 | 76.1 — the node arm of `render` keeps the node the cell holds when the hook returns that node, or one `isEqualNode` to it drawn for the same row object in the same column (`drawnFor`, dropped by `claim()` like `written`) | Hover and selection repaint the whole row, and the node arm cleared the cell and appended on every paint: the press that selected a row replaced the element under the pointer before the release, press and release landed on different nodes, and the browser dispatched no `click` — the first click on a status pill or a tooltip span of an unselected row was lost, the second worked. String renders were never affected (`written`). Rejected: skipping `render` on a state-only repaint (the grid does not know why a cell repaints, and renders read search and host state); synthesizing a click on `pointerup` (fixes `onCellClick` but not the host's own listeners or `dblclick`, and adds a second click path) | The row and column in the test keep a kept node's listener bound to the row it was built for; a listener closing over state outside the row is documented in `docs/api.md`. One `isEqualNode` per node-arm cell per repaint, against a detach and an append before. The 100k gate (`RenderGridTest`) paints with a stub renderer and never reaches this arm; the AVGrid board's Status column does |
+| 77.1 — the engine's entry exports `getLength` / `getStarts`; av-grid does not re-export them | `GroupHeader` used them from `render/renderInfo` while they were internal. Across a package boundary they must be public; exporting them from av-grid too would have changed its export list, which the task promised to keep identical | Documented in the engine's api.md table as engine-only |
+| 77.2 — av-grid's `src/index.ts` lists the engine's names explicitly, types included, instead of `export * from "av-render-grid"` | A star export would have added `getLength` / `getStarts` and anything the engine exports later. av-grid's surface stays a decision made in av-grid | A new engine type is not visible through av-grid until it is added to that list |
+| 77.3 — `debounce` moved to the engine as an internal `core/debounce.ts`, out of av-grid's `core/utils.ts` | `MeasuredRowHeights` was its only user | Not exported |
+| 77.4 — the engine package is `"sideEffects": false`; av-grid's manifest was not given the field | The engine has no top-level statements (checked); marking av-grid is a separate decision with its stylesheet injection in mind | — |
+| 77.5 — the release workflow skips the engine's publish when its version is already on npm | Makes a run that published the engine and failed on av-grid re-runnable, and is what lets the engine's first, hand-published version pass through the same workflow | `docs/releasing.md` documents the first manual publish and the recovery paths |
+| 77.6 — `examples/12-react.html`'s import map maps `av-render-grid`, and the Pages site ships `site/packages/render-grid/dist/` | `react.js` → `av-grid.module.js` imports the engine by bare name, which a page without a bundler can only resolve through the map; the site mirrors the repository's paths so the example behaves the same served or opened locally | Verified in the browser from the built files |
+| 77.7 — the engine section of `docs/api.md` moved to `packages/render-grid/docs/api.md`; `docs/api.md` keeps a pointer with the raw URL | An engine-only user reads one page for the package they installed. Two links into the old section were redirected. The moved constructor example gained `columnWidth` (required — the old snippet would not type-check) and `engine.stats` replaced `grid.render.stats` | — |
+| 77.8 — the ReactApp's typecheck error at `src/App.tsx:300` (`SortState` vs `SortColumn`) is pre-existing and was left alone | Reproduced on a clean checkout of the previous commit; unrelated to the split | Worth a small fix of its own |
 
 ## Open questions carried forward
 

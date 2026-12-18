@@ -1,10 +1,9 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from "vitest";
 import { AVGrid } from "../AVGrid";
-import { CellPool } from "../render/CellPool";
+import { CellPool, type RenderCellParams } from "av-render-grid";
 import { renderDataCell, renderFooterCell } from "./DataCell";
 import { renderHeaderCell } from "./HeaderCell";
-import type { RenderCellParams } from "../render/types";
 import { AVGRID_STYLE_ID } from "../styles/av-grid.css";
 import type { AVGridOptions } from "../options";
 

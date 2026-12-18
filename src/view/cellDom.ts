@@ -5,7 +5,7 @@
  * library, called for each of the ~250 cells a full repaint touches.
  */
 
-import type { CellStyle } from "../render/types";
+import type { CellStyle } from "av-render-grid";
 import type { ClassValue } from "../types";
 
 /**

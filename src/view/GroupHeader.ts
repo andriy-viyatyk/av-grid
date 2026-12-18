@@ -19,10 +19,8 @@
  * rewrites *content* only when the columns or the group hooks change.
  */
 
-import type { Unsubscribe } from "../core/observable";
+import { getLength, getStarts, type Unsubscribe, type RenderGrid } from "av-render-grid";
 import type { AVGridModel } from "../model/AVGridModel";
-import type { RenderGrid } from "../render/RenderGrid";
-import { getLength, getStarts } from "../render/renderInfo";
 import type { ColumnGroupContext } from "../types";
 import { appendClass } from "./cellDom";
 

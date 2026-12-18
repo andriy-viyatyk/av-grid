@@ -6,8 +6,10 @@
 # built from source on every push that could change it, and there is no committed copy of dist/
 # to go stale. The layout mirrors the repository —
 #
-#     site/examples/…   the example pages, verbatim
-#     site/dist/…       the real build
+#     site/examples/…                    the example pages, verbatim
+#     site/dist/…                        the real build
+#     site/packages/render-grid/dist/…   the engine's build (task 77), which the React example's
+#                                        import map loads as `av-render-grid`
 #
 # — because the examples import "../dist/av-grid.js", and keeping that path true means a page
 # behaves identically served from here and opened locally. Nothing is rewritten on the way out.
@@ -23,12 +25,14 @@ on:
         branches: [main]
         paths:
             - "src/**"
+            - "packages/**"
             - "examples/**"
             - "scripts/**"
             - "styles/**"
             - "package.json"
             - "package-lock.json"
             - "vite.config.ts"
+            - "vite.config.module.ts"
             - ".github/workflows/pages.yml"
     workflow_dispatch:
 
@@ -58,9 +62,10 @@ jobs:
 
             - name: Assemble
               run: |
-                  mkdir -p site/examples site/dist
+                  mkdir -p site/examples site/dist site/packages/render-grid/dist
                   cp -r examples/. site/examples/
                   cp -r dist/. site/dist/
+                  cp -r packages/render-grid/dist/. site/packages/render-grid/dist/
 
                   # The board example is NOT deployed: it runs inside Persephone, which injects
                   # the `persephone` API and the scaffolded board-base.css. On a plain https page
@@ -82,7 +87,8 @@ jobs:
                   # Pages serves what is here; anything missing is a 404 nobody sees until a
                   # visitor clicks it. Fail the build instead.
                   for f in site/index.html site/examples/index.html site/dist/av-grid.js \
-                           site/dist/av-grid.css site/dist/react.js; do
+                           site/dist/av-grid.css site/dist/react.js site/dist/av-grid.module.js \
+                           site/packages/render-grid/dist/render-grid.js; do
                       test -s "$f" || { echo "::error::missing or empty: $f"; exit 1; }
                   done
                   echo "assembled $(find site -type f | wc -l) files"

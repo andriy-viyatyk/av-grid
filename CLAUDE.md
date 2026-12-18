@@ -35,6 +35,7 @@ Boards, which are written by AI agents; that shapes the API design.
 | [`tasks/plan-done-19.md`](tasks/plan-done-19.md) | The finished plan for phase 23, task 65: the grid was blank for the length of a scrollbar drag — it now **draws its own scrollbars**, a pair of empty strips whose drag writes the offset and the cells in one task. **Its decision log applies too** — including the reported cause that measured false, the two wheel-emulation dead ends, and the five-fold paint cost of writing a scrollbar thumb from inside a paint |
 | [`tasks/plan.md`](tasks/plan.md) | **The active plan** — phase 24, no open tasks yet: the standing rules and the open questions. Read the archived decision logs before starting anything |
 | [`docs/api.md`](docs/api.md) | The complete public surface: options, columns, methods, callbacks, filters, keyboard, CSS tokens, DOM contract |
+| [`packages/render-grid/docs/api.md`](packages/render-grid/docs/api.md) | The engine's public surface — `av-render-grid`, its own package since task 77: `RenderGrid`, reuse keys, `keepCellsAttached`, `MeasuredRowGrid`, the cell lifecycle |
 | [`docs/react-api.md`](docs/react-api.md) | The React API, agent-focused and self-routing: the `<AVGrid>` component and props, the three update lanes, the instance ref, the filter bar, `reactEditor` / `reactFilterBody`. `docs/api.md` stays vanilla-only |
 | [`docs/architecture.md`](docs/architecture.md) | The source tree file by file, and the mapping back to Persephone |
 | [`docs/capabilities.md`](docs/capabilities.md) | What the grid does today and what each subsystem measures, by subsystem |
@@ -262,6 +263,15 @@ filter bars can pin chips and option lists can show per-row counts or filter mul
 `initialScroll` and `onScrollChange` expose viewport restoration and observation; and
 `Popover.onOpenChange()` reports library-wide popover transitions.
 
+**Task 77 (unreleased; ships as 2.15.0): the engine is its own package, `av-render-grid`.** It lives
+in `packages/render-grid/` (an npm workspace; av-grid stays at the root), is versioned in
+**lockstep** with av-grid, and av-grid depends on exactly its own version and re-exports every
+engine name it exported before (the export list is byte-identical to 2.14.1). `dist/av-grid.js` and
+`dist/av-grid.umd.cjs` stay self-contained for boards and CDN users; bundlers get
+`dist/av-grid.module.js`, which imports the engine by name, so an app using both packages has one
+engine. Grid code imports `av-render-grid`, never a path into `packages/`. The decisions are D1–D6
+in [`tasks/plan.md`](tasks/plan.md#task-77--the-engine-as-its-own-package).
+
 **Every piece of grid state is an option, so every piece of it is a prop.** `focus` was the last
 one that was not, and it joined them in the same release: `sort`, `filters`, `selected`,
 `searchString` and `focus` may all be held in host state and echoed straight back, because each
@@ -288,18 +298,23 @@ Per-subsystem gates and every measured number are in
 npm test              # vitest, all tests
 npm run test:watch
 npm run typecheck     # tsc --noEmit, strict
-npm run build         # typecheck + core lib (ESM + UMD) + dist/react.js + dist/av-grid.css
-npm run build:board   # bundle src/ into each board's lib/
+npm run build         # typecheck + the engine package + core lib (ESM + UMD + module) + dist/react.js + dist/av-grid.css
+npm run build -w av-render-grid   # the engine package alone → packages/render-grid/dist/
+npm run build:board   # bundle into each board's lib/ (RenderGridTest gets the engine alone)
 ```
 
 Tests sit next to their subject as `*.test.ts`, in the node environment — except
 `RenderGrid.test.ts`, `AVGrid.test.ts` and `react/AVGridReact.test.tsx`, which opt into happy-dom
-with a per-file `// @vitest-environment happy-dom` docblock.
+with a per-file `// @vitest-environment happy-dom` docblock. `npm test` runs both packages' tests
+(the engine's are under `packages/render-grid/src/`).
 
-`npm run build` produces the core (`dist/av-grid.js`, `dist/av-grid.umd.cjs`) **and** the React
-entry (`dist/react.js` + `dist/react/*.d.ts`) from a second Vite config,
-[`vite.config.react.ts`](vite.config.react.ts), which keeps `react` and the core **external** —
-the react bundle must never contain a second copy of the grid.
+`npm run build` builds the engine package first (`packages/render-grid/dist/`), then the core in two
+shapes — `dist/av-grid.js` / `dist/av-grid.umd.cjs`, **self-contained** with the engine bundled in
+(what boards and CDN users download), and `dist/av-grid.module.js` from
+[`vite.config.module.ts`](vite.config.module.ts), with the engine **external** (what the `exports`
+map gives a bundler) — and the React entry (`dist/react.js` + `dist/react/*.d.ts`) from
+[`vite.config.react.ts`](vite.config.react.ts), which keeps `react` and the core **external** and
+imports `./av-grid.module.js` — the react bundle must never contain a second copy of the grid.
 
 ## Test boards — how to actually run the grid
 
@@ -325,7 +340,9 @@ board so it is trusted: [`docs/boards.md`](docs/boards.md).
 ## Working agreements
 
 - **TypeScript**, strict mode. The library ships its own type definitions.
-- **No runtime dependencies.** Dev dependencies (build, test, lint) are fine.
+- **No third-party runtime dependencies.** The one runtime dependency is first-party: the engine,
+  `av-render-grid`, built from this repo and versioned in lockstep. Dev dependencies (build, test,
+  lint) are fine.
 - **The API is designed for an AI agent to use without reading docs.** This governs every
   interface decision — see *Who this API is for* in [`tasks/goal.md`](tasks/goal.md#who-this-api-is-for--read-this-before-designing-anything).
 - **Design the API before implementing it.** For any new public surface, write the usage
@@ -350,7 +367,7 @@ board so it is trusted: [`docs/boards.md`](docs/boards.md).
 Everything else is ordinary code. These three are not — each is easy to break with a change that
 looks like a cleanup, and breaking any one costs the project its reason to exist. **The full
 version, with what each one cost to learn, is [`docs/invariants.md`](docs/invariants.md) — read it
-before changing `src/render/` or `src/view/`.**
+before changing `packages/render-grid/src/render/` (the engine) or `src/view/`.**
 
 **1. The scroll offset stays out of `inputChanged()`.** Scrolling goes through
 `onScroll → updateRenderInfo(undefined, direction)`, which renders only the newly exposed cells.

@@ -1,7 +1,7 @@
 {
     "name": "av-grid",
     "version": "2.14.1",
-    "description": "Framework-agnostic virtualized data grid for the DOM. No dependencies. Built for 100k+ rows.",
+    "description": "Framework-agnostic virtualized data grid for the DOM. No third-party dependencies. Built for 100k+ rows.",
     "license": "MIT",
     "author": "Andriy Viyatyk (https://github.com/andriy-viyatyk)",
     "repository": {
@@ -14,12 +14,12 @@
     },
     "type": "module",
     "main": "./dist/av-grid.umd.cjs",
-    "module": "./dist/av-grid.js",
+    "module": "./dist/av-grid.module.js",
     "types": "./dist/index.d.ts",
     "exports": {
         ".": {
             "types": "./dist/index.d.ts",
-            "import": "./dist/av-grid.js",
+            "import": "./dist/av-grid.module.js",
             "require": "./dist/av-grid.umd.cjs"
         },
         "./react": {
@@ -28,9 +28,15 @@
         },
         "./av-grid.css": "./dist/av-grid.css"
     },
+    "workspaces": [
+        "packages/render-grid"
+    ],
     "files": [
         "dist"
     ],
+    "dependencies": {
+        "av-render-grid": "2.14.1"
+    },
     "peerDependencies": {
         "react": ">=18",
         "react-dom": ">=18"
@@ -54,13 +60,13 @@
     ],
     "scripts": {
         "dev": "vite",
-        "build": "tsc --noEmit && vite build && vite build -c vite.config.react.ts && tsc -p tsconfig.build.json && tsc -p tests/types/tsconfig.json && node scripts/build-css.mjs",
+        "build": "tsc --noEmit && npm run build -w av-render-grid && vite build && vite build -c vite.config.module.ts && vite build -c vite.config.react.ts && tsc -p tsconfig.build.json && tsc -p tests/types/tsconfig.json && node scripts/build-css.mjs",
         "build:board": "npm run build:board:render && npm run build:board:grid && npm run build:board:custom",
-        "build:board:render": "vite build --outDir test-boards/RenderGridTest/lib --emptyOutDir false",
+        "build:board:render": "vite build -c packages/render-grid/vite.config.ts --outDir test-boards/RenderGridTest/lib --emptyOutDir false",
         "build:board:grid": "vite build --outDir test-boards/AVGridBoard/lib --emptyOutDir false",
         "build:board:custom": "vite build --outDir test-boards/CustomizationBoard/lib --emptyOutDir false",
         "typecheck": "tsc --noEmit",
-        "version": "node scripts/sync-version.mjs && git add src/AVGrid.ts src/index.ts",
+        "version": "node scripts/sync-version.mjs && git add src/AVGrid.ts src/index.ts package.json package-lock.json packages/render-grid/package.json packages/render-grid/src/index.ts",
         "prepublishOnly": "npm run build",
         "test": "vitest run",
         "test:watch": "vitest"
