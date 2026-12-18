@@ -31,6 +31,164 @@ decision logs in `plan-done-01.md` … `plan-done-19.md`** — every one of them
 | 74 | Public subscription to popover open/close transitions | ✅ Done |
 | 75 | A grid created in a host that is not displayed fills the host once it is shown, instead of keeping the 400px fallback for good | ✅ Done |
 | 76 | The first click on an element returned by `render`, in a row that is not selected yet, reaches `onCellClick`: a repaint keeps an equal render node instead of replacing it | ✅ Done |
+| 77 | The engine as its own package, `av-render-grid`, built and published from this repo; `av-grid` depends on it | 📝 Planned — decisions D1–D6 to confirm |
+
+## Task 77 — the engine as its own package
+
+**Asked for by the author (2026-12-18).** The virtualization engine is useful without the grid: a
+virtualized list, a combobox's dropdown, a log view, a tile view, a planned form-control library.
+Today such a consumer installs or vendors all of `av-grid` to get it. The engine becomes a
+second package, **`av-render-grid`**, which `av-grid` depends on. Both live in this repo and are
+built, tested, versioned and published from it.
+
+**No public surface changes for `av-grid`.** Everything `src/index.ts` exports today is still
+exported, re-exported from the new package, and the files a board or a CDN user downloads keep
+their names and stay self-contained. So the release is a **minor**: it adds a package and changes
+nothing.
+
+### Why it is cheap
+
+The engine was kept apart while it was ported, so there is nothing to cut. Outside its own folders
+`src/render/` and `src/measured/` import exactly three things:
+
+| Import | Used by | After the split |
+|---|---|---|
+| `Model`, `Unsubscribe` from `core/observable.ts` | `RenderGridModel`, `RenderGrid` | moves to the engine. `Observable` and `Model` are already public. The three grid files that use them import from `av-render-grid` |
+| `AsyncRef` from `core/AsyncRef.ts` | `RenderGridModel` | moves to the engine; still public |
+| `debounce` from `core/utils.ts` | `measured/` only | moves with `measured/` as an internal helper, not exported |
+
+The engine has **no CSS**: it sets its layout inline (83 style writes in `RenderGrid.ts`), and the
+one stylesheet rule that names it (`[data-type="render-grid"].avg-grid`) is the grid's theming
+and stays in `av-grid`.
+
+**Measured on 2026-12-18** (Vite lib build of the current source, ESM, es2022):
+
+| Bundle | Minified | Gzipped |
+|---|---|---|
+| Engine alone (`render/` + `measured/` + `observable` + `AsyncRef`) | 47 KB | 11.7 KB |
+| Whole `av-grid` | 291 KB | 74 KB |
+
+A board that needs only the engine vendors about one sixth of the bytes.
+
+### What moves
+
+To `packages/render-grid/src/`, with `git mv` so `git log --follow` keeps the history:
+
+- `src/render/*`: `RenderGrid`, `RenderGridModel`, `CellPool`, `renderInfo`, `rerender-check`,
+  `types`, and their tests
+- `src/measured/*`: `MeasuredRowGrid`, `MeasuredRowHeights`, and their tests
+- `src/core/observable.ts`, `src/core/AsyncRef.ts`, and their tests
+- `debounce`, out of `src/core/utils.ts` (delete it there if nothing else uses it)
+- `docs/api.md` § *The engine* (line ~2813 to the end of the `RerenderInfo.fromRow` section), which
+  becomes the engine's `docs/api.md`. The grid's `api.md` keeps a short pointer section in its
+  place
+
+**Stays in `av-grid`:** `VirtualList`, `Popover` and `Menu`. They are built on the engine but
+styled by `av-grid.css`, with `avg-` classes and the grid's icons. The engine stays style-free. See
+open question Q1.
+
+### Decisions to confirm before implementing
+
+| # | Proposal | Why | Alternative |
+|---|---|---|---|
+| D1 | Package name **`av-render-grid`** (unscoped; free on npm as of 2026-12-18) | Reads as part of the av-grid family; matches the class name | `av-grid-engine`; or a scope, `@andriy-viyatyk/render-grid` |
+| D2 | **Layout: `av-grid` stays at the repo root; the engine is a workspace at `packages/render-grid/`.** The root `package.json` gains `"workspaces": ["packages/render-grid"]` and stays the publishable `av-grid` (its `files: ["dist"]` keeps `packages/` out of the tarball) | Every existing path stays true: `src/`, `docs/`, `examples/`, `test-boards/`, the workflows, `CLAUDE.md` and twenty decision logs. Only the engine's paths move | The textbook `packages/av-grid` + `packages/render-grid`, which moves every av-grid path for no functional gain |
+| D3 | **Lockstep versions.** Both packages always carry the same version, one `npm version` bumps both, one `v*` tag publishes both, and `av-grid` depends on the engine at that **exact** version. The engine's first release is the next av-grid version (2.15.0), not 1.0.0 | One release flow, one tag, no compatibility matrix; `av-grid` can never meet an engine it was not tested with. The cost: the engine sometimes gets a release with no change in it | Independent versions with per-package tags (`render-grid-v1.0.0`): two release flows and a compatibility range to maintain |
+| D4 | **Two builds of the grid's ESM.** `dist/av-grid.js` and `dist/av-grid.umd.cjs` stay **self-contained**, with the engine bundled in. A new `dist/av-grid.module.js` imports the engine by name (`av-render-grid` external), and the `exports["."].import` and `module` fields point at it | The single-file downloads are what boards and CDN users use: the boards catalog vendors the **unpinned** `av-grid.umd.cjs`, and the examples vendor `av-grid.js`, so those must keep working as one file. A bundler, on the other hand, should share one engine between `av-grid` and a direct `av-render-grid` import, not ship it twice with two `Model` classes | Bundle the engine into every build. Simpler, but an app using both packages ships the engine twice |
+| D5 | `dist/react.js` imports `./av-grid.module.js` (its `output.paths` rewrite), not `./av-grid.js` | It must load the same file the `"."` export resolves to, or `av-grid` and `av-grid/react` give an app two grid instances, the exact failure `vite.config.react.ts` exists to prevent | — |
+| D6 | Engine artifacts: `dist/render-grid.js` (ESM), `dist/render-grid.umd.cjs` (UMD, global **`AVRenderGrid`**, class `AVRenderGrid.RenderGrid`), `dist/index.d.ts`, and its own `version` export | Same shape as av-grid's, so vendoring instructions carry over. Not `RenderGrid` as the global, because the namespace and the class would share a name | — |
+
+### Implementation plan
+
+1. **Workspace.** Create `packages/render-grid/package.json`: name, the lockstep version, `type: "module"`,
+   an `exports` map (`.` → types / import / require), `files: ["dist"]`, the same `license`,
+   `repository` (with `directory: "packages/render-grid"`), `homepage` and keywords, and no
+   dependencies. Add `"workspaces"` to the root manifest and `"av-render-grid": "<exact version>"`
+   to its `dependencies`. Run `npm install` so the lockfile gains the workspace and
+   `node_modules/av-render-grid` links to it.
+2. **Move the files** (*What moves*, above) with `git mv`, then fix the imports. The engine's files
+   import each other relatively. Grid files import from `"av-render-grid"`, never by a relative
+   path into `packages/`. `grep -rn "render/\|measured/\|core/observable\|core/AsyncRef" src`
+   must come back empty.
+3. **Engine entry, `packages/render-grid/src/index.ts`:** exactly the engine block of today's
+   `src/index.ts` (*the engine*, *measured row heights*, `Observable`/`Model`/`AsyncRef` and their
+   types, `export * from "./types"`) plus `export const version`.
+4. **Grid entry, `src/index.ts`:** replace those blocks with re-exports from `"av-render-grid"`,
+   keeping every name and the `defaultColumnWidth` / `defaultGridColumnWidth` pair exactly as they
+   are. **Check:** a script diffs the export names of `dist/index.d.ts` before and after; the list
+   must be identical.
+5. **Source resolution in dev and tests.** Alias `av-render-grid` to
+   `packages/render-grid/src/index.ts` in `vite.config.ts` (beside the existing `av-grid` alias)
+   and in `tsconfig.json` `paths`, so tests, boards and the ReactApp never need a build step.
+   `tests/types/tsconfig.json` maps it to the engine's `dist/index.d.ts`.
+6. **Builds.**
+   - Engine: `packages/render-grid/vite.config.ts` (ESM + UMD) and a `tsconfig.build.json` for its
+     declarations, with the same `rootDir` reasoning as the root one.
+   - Grid: the existing config keeps producing the self-contained `av-grid.js` / `av-grid.umd.cjs`.
+     A new `vite.config.module.ts` produces `av-grid.module.js` with `external: ["av-render-grid"]`.
+   - `vite.config.react.ts`: `output.paths` points at `./av-grid.module.js` (D5).
+   - Root `build` script: the engine first (`npm run build -w av-render-grid`), then the grid's
+     existing steps plus the module build.
+   - `build:board:render`: builds the **engine** package into `test-boards/RenderGridTest/lib/`,
+     and the board's four scripts import `./lib/render-grid.js`. This is the proof that an
+     engine-only board works.
+7. **Tests.** Root `npm test` runs both packages: vitest `include` covers `packages/*/src/**`.
+   The engine's tests keep their `// @vitest-environment happy-dom` docblocks. Extend the
+   version-agreement test (`src/AVGrid.test.ts:1262`) to the engine's `package.json`, its `version`
+   export, and the root's `dependencies["av-render-grid"]`.
+8. **Versioning, `scripts/sync-version.mjs`.** From the root version, also write
+   `packages/render-grid/package.json` `version`, the engine's `version` constant and the root's
+   exact dependency. Then run `npm install --package-lock-only --ignore-scripts`: without it the
+   lockfile still names the old workspace version and `npm ci` fails in the release run. The
+   `version` lifecycle script `git add`s the engine manifest, its `src/index.ts` and
+   `package-lock.json`.
+9. **Release, `.github/workflows/release.yml`.**
+   - The tag check compares the tag against **both** manifests and the root's dependency.
+   - After `npm test` and `npm run build`, publish the **engine first**
+     (`npm publish -w av-render-grid --provenance --access public`), then the grid.
+   - `docs/releasing.md` gains a recovery row: if the engine published and the grid did not, that
+     version is spent for both, so ship the next patch.
+   - **One-time manual step:** npm attaches a trusted publisher to an existing package, so the
+     engine's very first version is probably published by hand (`npm publish -w av-render-grid`,
+     logged in as the maintainer), then configured on npmjs.com like `av-grid`'s. Confirm against
+     npm's current docs at the time.
+10. **Pages (`pages.yml`).** Add `packages/**` to the trigger paths and copy the engine's `dist/`
+    into the site. Adding an engine example page is optional.
+11. **Docs.**
+    - A new `packages/render-grid/README.md` for npm, with install, vendoring and a 15-line
+      virtualized-list example.
+    - The moved `packages/render-grid/docs/api.md`, written for an agent like the grid's.
+    - Pointers in the root `README.md` and in `docs/api.md` § *The engine*.
+    - Update `docs/architecture.md`, the source tree in `CLAUDE.md`, and the *Commands* section
+      (`-w` flags).
+    - The working agreement *"No runtime dependencies"* becomes *"No third-party runtime
+      dependencies"* (the engine is first-party, lockstep).
+12. **Measure.** The render path is moved, not changed, but the bundling is new. Run the 100k gate
+    on `RenderGridTest`, now built from the engine package, and append a benchmark row. Then open
+    `AVGridBoard` and the ReactApp and take a screenshot of each.
+13. **Dry runs.** Run `npm publish --dry-run` for both packages and review both file lists and
+    tarball sizes. The engine's tarball must contain no grid code, and the grid's no `packages/`.
+
+### Acceptance criteria
+
+- `npm test`, `npm run typecheck` and `npm run build` pass from the root and cover both packages.
+- `dist/index.d.ts` of `av-grid` exports exactly the same names as 2.14.1.
+- `dist/av-grid.js` and `dist/av-grid.umd.cjs` load as single files with no import of
+  `av-render-grid`, while `dist/av-grid.module.js` imports it and does not contain the engine.
+- `RenderGridTest` runs from the engine package alone, and its 100k gate is within noise of the
+  last benchmark row.
+- One `npm version minor` bumps both manifests, the engine's dependency entry and the lockfile in
+  one commit, and the tag's release run publishes both packages.
+
+### Open questions
+
+- **Q1 — should `VirtualList` (and perhaps `Popover`) move too?** A form library's combobox wants
+  a virtualized list and a dropdown, and both already exist here. They are styled by
+  `av-grid.css`, though, and moving them means either the engine ships CSS or they become
+  unstyled primitives that `av-grid` themes. Proposed: not in this task. Revisit once the form
+  library shows which pieces it reuses rather than rewrites.
+- **Q2 — boards catalog.** Offering `av-render-grid` to board authors is a change in the app that
+  hosts the catalog, outside this repo, and comes after the engine's first release.
 
 ## Decision log
 
