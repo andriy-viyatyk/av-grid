@@ -26,6 +26,18 @@ root**; and one filter over 70k rows costs the same with 300 visible columns as 
 the filter pass is row-bound. All measured in the 2026-08-31 task-44 row of
 [`benchmark-results.md`](../tasks/benchmark-results.md).
 
+**Rows of different heights cost what equal rows cost.** `headerHeight`, column groups, a `rowHeight`
+function and measured rows all give the engine a height per row. It lays the rows out once and keeps
+that layout between frames, so a scroll frame at 100,000 rows does not lay all of them out again. In headless Edge, with
+`headerHeight` its recompute went from **4.4 ms to 0.4 ms** and a hover from **4.6 ms to 0.03 ms**. A
+height is never assumed to be unchanged: a host's own function is still asked for every row on every
+frame (about 0.3 ms), and only a function that promises to count its changes is not
+(`LengthFunc.version`).
+
+**A column change is a change to the rows only when a search, a filter or the sort reads the column.**
+A pointer move of a column resize took 47 ms with 100,000 sorted rows, 190 ms with two sorted columns,
+and takes **about 1 ms** now, sorted or not.
+
 Each subsystem has its own gate, and each is about the shape of the cost rather than its size:
 
 | What | The gate it passed |
@@ -485,8 +497,8 @@ range-delete alike.
 
 A copy carries the values beside the text, so an empty number stays empty, a date stays a date and a
 cell with a line break stays one cell. [The table in `api.md`](api.md#what-a-copy-carries) says when a
-column takes the value and when the text. In headless Edge, 100,000 rows of three columns copy in
-about 250 ms and paste in about 250 ms; with the text alone it was 115 ms and 90 ms.
+column takes the value and when the text. In headless Edge, 100,000 rows of three columns copy and
+paste in 0.1 to 0.2 seconds each; the copy takes about half as long again as one of the text alone.
 
 ### `Column.sortValue` — sorting by something other than the value
 
@@ -846,6 +858,10 @@ window it implies. That cost is paid **while heights are being discovered**, not
 settled measured grid is completely idle (**0 paints and 0 pool activity over a second**), and a
 full repaint of every visible cell does **0 DOM insertions or removals**, exactly as the fixed path
 does.
+
+At 100,000 measured rows a scroll recompute takes **0.1 ms** (4 to 6 ms before the row layout was kept
+between frames). With `getInitialRowHeight` it takes **2.6 to 3.4 ms** (7 to 8 before): a hint may
+change at any time, so it is asked for every row that has not been measured.
 
 **How it behaves**, all of it measured on the board over 5,000 rows of random wrapped text:
 

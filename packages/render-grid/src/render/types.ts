@@ -27,7 +27,28 @@ export type RenderSizeOptional = {
     height: number | undefined;
 };
 export type Percent = `${number}%`;
-export type ElementLength = number | ((v: number) => number | Percent);
+
+/**
+ * A length for each element, by index. **It may answer differently at any time**: the engine asks it
+ * again on every recompute, for every row, and notices.
+ *
+ * `version` is for a function that knows when its answers change. It is a promise: while the
+ * function and its `version` are the same, so is the answer for every index. The engine then keeps
+ * the row heights and does not ask for them, which at 100,000 rows is most of the cost of a frame.
+ * Leave it out unless every change can be counted; a height that changes under the same version is
+ * drawn wrong. Read for `rowHeight` only.
+ *
+ * ```js
+ * const rowHeight = Object.assign((row) => heights[row], { version: 0 });
+ * heights[7] = 60; rowHeight.version++; grid.model.update({ fromRow: 7 });
+ * ```
+ */
+export interface LengthFunc {
+    (index: number): number | Percent;
+    readonly version?: number;
+}
+
+export type ElementLength = number | LengthFunc;
 export type RenderCellMap = { [key in RenderCellKey]?: RenderedCell };
 export type RowAlign = "top" | "center" | "bottom" | "nearest";
 
@@ -136,6 +157,9 @@ export interface RenderInputPrepared {
     rowLength: RenderLength;
     columnStarts: RenderLength;
     rowStarts: RenderLength;
+    /** What the row lengths were asked from, so that the next frame knows whether to ask again. */
+    rowHeight?: ElementLength;
+    rowHeightVersion?: number;
 
     input: RenderInput;
 

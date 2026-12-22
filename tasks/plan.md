@@ -36,6 +36,7 @@ decision logs in `plan-done-01.md` … `plan-done-19.md`** — every one of them
 | 79 | Code review 2026-12-22, step 2: writes go to the right cell. An edit session addressed by key, one batch for every multi-cell write, and a clear end for the held row order | ✅ Implemented — not yet released |
 | 80 | Code review 2026-12-22, step 3: clipboard and values. One module for what a value is, one table for what is on the clipboard, and a copy between grids that keeps the values | ✅ Implemented — not yet released |
 | 81 | Code review 2026-12-22, step 4: options, focus and layout. One table for what every option is, a focus that is found by its key and scrolls only for the user, and columns that cannot disappear | ✅ Implemented — not yet released (a **minor**: `setOptions()` refuses what it used to ignore) |
+| 82 | Code review 2026-12-22, step 6: performance. The row layout is kept between frames, and a column change filters and sorts only when it is about the rows | ✅ Implemented — not yet released (a minor: the engine's `LengthFunc` is new) |
 
 ## Task 77 — the engine as its own package
 
@@ -343,6 +344,63 @@ focused cell at row 99,000 went from 3.1 ms to 0.1 ms, because the old index is 
 when the rows that come later have an `id`; `grid.deleteRows(keys)` moves the focus to the old index
 even when the focused row was not one of them; AVG-B60 (a stale filter after `setColumns()`) waits for A8.
 
+## Task 82 — performance (code review, step 6)
+
+**From the review of 2026-12-22, roadmap item 6:** R7 and R8, which remove AVG-B39 and AVG-B40, and
+AVG-B52, which sits in the lines R7 touches. (Step 5, the documents and the package, comes later.)
+
+| Part | What it is now |
+|---|---|
+| `renderInfo.ts` (engine) | `layOutRows` hands the row lengths and starts of the last frame on, as the same arrays, and makes new ones from the first changed row down. A position is found by binary search, and no sum runs over the rows any more |
+| `types.ts` (engine) | `LengthFunc`: a height function may carry a `version`, the promise that its answers are the same while the version is |
+| `rerender-check.ts` (engine) | The same array means no row changed. The last drawn row, and a pinned bottom row or right column behind the first one, are drawn again when only they changed |
+| `MeasuredRowHeights` (engine) | Counts what changes its answers, and promises nothing while the host gives hints |
+| `RowsModel`, `gridUtils.ts` | `filterInputs` is all that a search and the filters read from the columns. A column change runs the pipeline only when that is something new |
+| `SortColumnModel` | The same levels of a multi-sort get the same comparator back |
+| `RowCarry`, `RowsModel` | `setRows()` with the order held and no row moved needs no set of all rows |
+
+**What can change a row height or the number of rows, and how the kept layout hears of it**
+
+| Change | How |
+|---|---|
+| A host's function answers differently, with or without an `update()` | Every row is asked in every recompute, a scroll too, and compared |
+| Another function, or a number | The heights are compared, or there is no array at all |
+| `headerHeight`, `rowHeight` or column groups changed on a live grid | `engineRowHeight()` makes another function, and a promise belongs to one function |
+| The number of rows: `setRows()`, a filter, footer rows, `rowCount` as a function | Read in every recompute. A shorter list is a copy, a longer one asks for the new rows |
+| A measured height committed; `lastHeight`, which every unmeasured row takes; `setProps()`; the props object changed in place | `rowHeight.version`, which reads the props each time |
+| A hint of the host (`getInitialRowHeight`) | No version, so every row is asked |
+
+**New public surface:** `LengthFunc`, from both packages. `RenderInputPrepared` has two more fields,
+`rowHeight` and `rowHeightVersion`.
+
+**Verified:** typecheck, the full suite and the build. `rowLayout.test.ts` compares every frame with the
+plain calculation over random heights and changes, and `columnChanges.test.ts` compares the shown rows
+with those of a new grid after random column changes; each guard was taken out once to see them fail. In
+headless Edge the build before this task and this one went through the same 126 steps side by side (a
+live `headerHeight` and `rowHeight`, groups, footer rows, fewer and more rows, resizing, sorting,
+searching, hidden columns, heights changed in place): every cell had the same place, size, text and
+classes. A measured list of 100,000 rows equalled the sum of its heights at every check.
+
+**Measured** at 100,000 rows in headless Edge, both builds by turns, medians (benchmark row 2026-12-22, 82):
+
+| | Before | After |
+|---|---|---|
+| Scroll recompute, `headerHeight` / groups | 4.4–5.8 / 6.4–8.3 ms | 0.4–0.7 / 0.7 ms |
+| Scroll recompute, plain rows | 0.13–0.17 ms | the same |
+| One cell marked (a hover), `headerHeight` | 4.6–4.9 ms | 0.03–0.06 ms |
+| Scroll recompute, measured rows without / with hints | 4.2–6.5 / 6.9–7.9 ms | 0.1 / 2.6–3.4 ms |
+| A move of a column resize: sorted / two columns / sorted and searched | 47 / 191 / 105 ms | about 1 ms |
+| `setRows()` with 100,000 rebuilt rows, order held | 21–31 ms | 14–15 ms |
+
+The DOM work of a frame is unchanged (840 of 840 and 1,080 of 1,080 cells moved in 60 frames).
+
+**Tried and dropped:** a faster copy. The time is spread over reading, quoting, packing, the fingerprint
+and `JSON.stringify`; the largest gain found, in quoting, was 8 of about 100 ms.
+
+**Noticed, not done here:** a grid created with a `sort` sorts its rows twice (it was three times). A list
+of 100,000 measured rows with hints still asks for 100,000 hints per frame. AVG-B33 (measured heights stay
+with the index) is a different question and waits for its step.
+
 ## Decision log
 
 | Decision | Why | Cost / notes |
@@ -475,3 +533,10 @@ even when the focused row was not one of them; AVG-B60 (a stale filter after `se
 | 81.10 — `persistFilters` given later is where the next change is stored; the storage is not read then | Restoring over filters the user has set meanwhile is a surprise, and a React host that writes the object inline would do it on every render | Documented |
 | 81.11 — in React a refused prop is retried with every later change and logged once | A `sort` often arrives a render before its column. A rendered value that never arrives is worse than the log line | On the first render a wrong value still throws |
 | 81.12 — `multiSort` switched on a live grid resolves the comparator again | A single descending sort is reversed after sorting, a list has the direction inside. Read as the other, the next `setRows()` sorted ascending | Found on the way |
+| 82.1 — a host's height function is asked for every row in every recompute; only the arrays are kept | A host may change what it answers without a word, and until now a scroll found it. A stale height is worse than a slow frame, and asking is a tenth of what the frame cost (0.3 of 3.5 ms) | The review proposed to trust the function's identity |
+| 82.2 — a `version` on the function itself is the way to say "not again", and not an option beside `rowHeight` | A promise has to go with the function it is about. As an option it would stay behind when the function is replaced | Used by the grid's own header function and by `MeasuredRowHeights`. Not read for `columnWidth`: there are tens of columns |
+| 82.3 — `MeasuredRowHeights` has no `version` while there is a `getInitialRowHeight` | The hint is host code over host data. A consumer's log list answers it from a live record | 2.6 ms a frame at 100,000 rows instead of 0.1 |
+| 82.4 — the kept layout travels in the render info, so `calcRenderInfo` stays a pure function of the last frame and the input | A cache of its own would have to be told about every reset; the last frame is always the right one to compare with | — |
+| 82.5 — a column change is compared by everything the columns say except `width` and `hidden`, as values copied out at the last run | `formatValue` and a filter's `match` are handed the whole column, so no list of fields is safe. A host may change its column objects in place | What a function in a column reads from *outside* cannot be seen: `setColumns(getColumns())` no longer searches again for that, `setRows(getRows())` does. Documented |
+| 82.6 — the columns of the search and those of the filters are compared apart | Hiding a column that is filtered *and* searched changes only the search. One list for both missed it, and the comparison with a new grid found that | — |
+| 82.7 — a resized or moved column no longer fires `onVisibleRowsChange`, and in a multi-sort no longer ends a held order | The rows did not change | It fired on every pointer move of a sorted grid |

@@ -7,7 +7,7 @@
  * access anywhere in this file — cells are produced by the injected `renderCell` callback,
  * whose return type is the only thing that changed in the port (`ReactNode` → `HTMLElement`).
  *
- * Two mechanisms here carry the performance story, and both are easy to break by accident:
+ * Three mechanisms here carry the performance story, and all are easy to break by accident:
  *
  * 1. **`calcRenderInfo` returns `old` unchanged when nothing needs repainting.** There are
  *    two such early exits — the `visibleOffset` band check, and the containment check after
@@ -17,6 +17,9 @@
  * 2. **`_renderCell` reuses the previously rendered cell** unless the dirty set names it.
  *    Growing a range selection by one cell re-runs `renderCell` for that cell and its former
  *    neighbour; every other cell in the window is carried over by reference.
+ *
+ * 3. **The row lengths and starts are carried from one frame to the next** (`layOutRows`), so a
+ *    frame over 100,000 rows of different heights costs what one over equal rows costs.
  *
  * Dropped in the port: `RenderInfoProto` and its `calcExpandWidth` / `calcExpandHeight`
  * methods, which were attached to every render-info object via `Object.setPrototypeOf` and
@@ -29,6 +32,7 @@ import type {
     AdjustRenderRangeFunc,
     CalcRenderInfoInput,
     ElementLength,
+    LengthFunc,
     Percent,
     RenderCellKey,
     RenderData,
@@ -210,6 +214,76 @@ export function buildStarts(length: RenderLength): RenderLength {
     return starts;
 }
 
+/** The rows of one frame, and what they were asked from. */
+interface RowLayout {
+    rowLength: RenderLength;
+    rowStarts: RenderLength;
+    rowHeight: ElementLength;
+    rowHeightVersion?: number;
+}
+
+/**
+ * Lay the rows out, starting from what the last frame knew: **the very same arrays** when no row
+ * changed, and new ones from the first changed row down when one did. The arrays of a frame are
+ * never written to again, because every later one may still be reading them.
+ *
+ * The heights belong to the host, which may change what its function answers without a word. So
+ * every row is asked on every call, and only the arrays are kept. Asking is the cheap part.
+ *
+ * A function that carries a `version` promises to say so when its answers change, and is not asked
+ * again until then. See `LengthFunc`.
+ */
+function layOutRows(
+    old: RenderInputPrepared,
+    rowCount: number,
+    rowHeight: ElementLength,
+): RowLayout {
+    if (typeof rowHeight === "number") {
+        return { rowLength: rowHeight, rowStarts: rowHeight, rowHeight };
+    }
+
+    // Read once, before any row is asked: a change that happens meanwhile is a newer version.
+    const rowHeightVersion = rowHeight.version;
+    const layout = (rowLength: RenderLength, rowStarts: RenderLength): RowLayout => ({
+        rowLength,
+        rowStarts,
+        rowHeight,
+        rowHeightVersion,
+    });
+
+    const oldLength = typeof old.rowLength === "number" ? [] : old.rowLength;
+    const oldStarts = typeof old.rowStarts === "number" ? [] : old.rowStarts;
+
+    let same = Math.min(oldLength.length, oldStarts.length, rowCount);
+    const promised =
+        rowHeightVersion !== undefined &&
+        rowHeight === old.rowHeight &&
+        rowHeightVersion === old.rowHeightVersion;
+    if (!promised) {
+        for (let i = 0; i < same; i++) {
+            if (heightOf(rowHeight, i) !== oldLength[i]) same = i;
+        }
+    }
+    if (same === rowCount && same === oldLength.length) return layout(oldLength, oldStarts);
+
+    const rowLength = oldLength.slice(0, same);
+    const rowStarts = oldStarts.slice(0, same);
+    let start = same ? oldStarts[same - 1] + oldLength[same - 1] : 0;
+    for (let i = same; i < rowCount; i++) {
+        const height = heightOf(rowHeight, i);
+        rowLength.push(height);
+        rowStarts.push(start);
+        start += height;
+    }
+    return layout(rowLength, rowStarts);
+}
+
+/** A row cannot be a percentage of anything: the content is as tall as its rows make it. */
+function heightOf(rowHeight: LengthFunc, row: number): number {
+    const height = rowHeight(row);
+    return typeof height === "string" ? 0 : height;
+}
+
 function calcLength(length: RenderLength, from: number, count = 1) {
     if (typeof length === "number") {
         return count * length;
@@ -220,6 +294,13 @@ function calcLength(length: RenderLength, from: number, count = 1) {
         res += length[i];
     }
     return res;
+}
+
+/** How far an element is from the first one of its band. The left band is as long as the content. */
+function offsetInBand(length: RenderLength, starts: RenderLength, first: number, index: number) {
+    return typeof length === "number"
+        ? (index - first) * length
+        : getStarts(starts, index) - getStarts(starts, first);
 }
 
 export function getLength(length: RenderLength, elementIndex: number) {
@@ -233,22 +314,31 @@ export function getStarts(starts: RenderLength, elementIndex: number) {
     return starts[elementIndex];
 }
 
-/** Index of the element occupying position `x`. O(1) for uniform lengths. */
-function elementAt(length: RenderLength, x: number, lastByDefault = true) {
+/** Where an element ends, which is where the next one starts. 0 for the one before the first. */
+function getEnd(length: RenderLength, starts: RenderLength, elementIndex: number) {
+    if (elementIndex < 0) return 0;
+    return typeof length === "number"
+        ? (elementIndex + 1) * length
+        : getStarts(starts, elementIndex) + length[elementIndex];
+}
+
+/**
+ * Index of the element occupying position `x`, and of the last one for anything past the end. O(1)
+ * for uniform lengths, a binary search for the first element that ends after `x` otherwise.
+ */
+function elementAt(length: RenderLength, starts: RenderLength, x: number) {
     if (typeof length === "number") {
         return Math.trunc(x / length);
     }
 
-    let res = lastByDefault ? length.length - 1 : -1;
-    let sum = 0;
-    for (let i = 0; i < length.length; i++) {
-        sum += length[i];
-        if (sum > x) {
-            res = i;
-            break;
-        }
+    let low = 0;
+    let high = length.length - 1;
+    while (low < high) {
+        const middle = (low + high) >> 1;
+        if (getEnd(length, starts, middle) > x) high = middle;
+        else low = middle + 1;
     }
-    return res;
+    return high;
 }
 
 export const calcInnerSize = (
@@ -260,6 +350,7 @@ export const calcInnerSize = (
     stickyLeft: number,
     columnLength: RenderLength,
     rowLength: RenderLength,
+    rowStarts: RenderLength,
     /**
      * The columns were fitted to the viewport — `fitToWidth`, or a percentage width, which
      * fits on its own. Either way they already total the usable width, so the trailing slack
@@ -277,7 +368,7 @@ export const calcInnerSize = (
     // between the last scrolling row and whatever comes after it (an `extraElement` needs
     // exactly that strip, above the band).
     height:
-        calcLength(rowLength, 0, rowCount) +
+        getEnd(rowLength, rowStarts, rowCount - 1) +
         (stickyBottom ? (whiteSpaceY ?? 0) : (whiteSpaceY ?? whiteSpace)),
     stickyTopHeight: calcLength(rowLength, 0, stickyTop),
     stickyRightWidth: calcLength(
@@ -308,20 +399,23 @@ export function calcCellRange(
     direction: RenderPoint,
     columnLength: RenderLength,
     rowLength: RenderLength,
+    columnStarts: RenderLength,
+    rowStarts: RenderLength,
     scrollBarWidth: number,
     scrollBarHeight: number,
     onAdjustRenderRange?: AdjustRenderRangeFunc,
 ): RenderedRange {
-    let left = elementAt(columnLength, offset.x + innerSize.stickyLeftWidth);
+    let left = elementAt(columnLength, columnStarts, offset.x + innerSize.stickyLeftWidth);
     // The sticky-right band may be transparent, so columns underneath it are still rendered:
     // the right edge is not reduced by stickyRightWidth.
-    let right = elementAt(columnLength, offset.x + width - scrollBarWidth);
+    let right = elementAt(columnLength, columnStarts, offset.x + width - scrollBarWidth);
     left = Math.max(0, left);
     right = Math.min(right, columnCount - 1);
 
-    let top = elementAt(rowLength, offset.y + innerSize.stickyTopHeight);
+    let top = elementAt(rowLength, rowStarts, offset.y + innerSize.stickyTopHeight);
     let bottom = elementAt(
         rowLength,
+        rowStarts,
         offset.y + height - innerSize.stickyBottomHeight - scrollBarHeight,
     );
     top = Math.max(0, top);
@@ -368,11 +462,11 @@ export const calcOffsetRange = (
 ): RenderRect => ({
     left: getStarts(columnStarts, cellsRange.left) - innerSize.stickyLeftWidth,
     right:
-        calcLength(columnLength, 0, cellsRange.right + 1) -
+        getEnd(columnLength, columnStarts, cellsRange.right) -
         (size.width - innerSize.stickyRightWidth - scrollBarWidth),
     top: getStarts(rowStarts, cellsRange.top) - innerSize.stickyTopHeight,
     bottom:
-        calcLength(rowLength, 0, cellsRange.bottom + 1) -
+        getEnd(rowLength, rowStarts, cellsRange.bottom) -
         (size.height - innerSize.stickyBottomHeight - scrollBarHeight),
 });
 
@@ -428,7 +522,7 @@ const _renderCell = (
                     : getStarts(columnStarts, col),
                 width: getLength(columnLength, col),
                 top: startRow
-                    ? calcLength(rowLength, startRow, row - startRow)
+                    ? offsetInBand(rowLength, rowStarts, startRow, row)
                     : getStarts(rowStarts, row),
                 height: getLength(rowLength, row),
             },
@@ -513,7 +607,9 @@ export function calcRenderInfo(
         size.width - scrollBarWidth,
     );
 
-    const rowLength = buildLengthArray(rowCount, rowHeight);
+    const columnStarts = buildStarts(columnLength);
+    const rows = layOutRows(old, rowCount, rowHeight);
+    const { rowLength, rowStarts } = rows;
 
     const newInnerSize = calcInnerSize(
         rowCount,
@@ -524,6 +620,7 @@ export function calcRenderInfo(
         stickyLeft,
         columnLength,
         rowLength,
+        rowStarts,
         columnsFitted,
         whiteSpaceY,
         whiteSpaceX,
@@ -541,6 +638,8 @@ export function calcRenderInfo(
         direction,
         columnLength,
         rowLength,
+        columnStarts,
+        rowStarts,
         scrollBarWidth,
         scrollBarHeight,
         onAdjustRenderRange,
@@ -579,9 +678,6 @@ export function calcRenderInfo(
         rerenderPrepared = { all: true, cells: {}, columns: {}, rows: {} };
     }
 
-    const columnStarts = buildStarts(columnLength);
-    const rowStarts = buildStarts(rowLength);
-
     newRange.visibleOffset = calcOffsetRange(
         newRange.visible,
         rowLength,
@@ -598,9 +694,8 @@ export function calcRenderInfo(
         ...newRange,
         innerSize: newInnerSize,
         columnLength,
-        rowLength,
         columnStarts,
-        rowStarts,
+        ...rows,
         input: {
             size,
             rowCount,
@@ -741,7 +836,7 @@ export function calcScrollOffsetX(
 
     const cell = {
         left: getStarts(renderInfo.columnStarts, col),
-        right: calcLength(renderInfo.columnLength, 0, col + 1),
+        right: getEnd(renderInfo.columnLength, renderInfo.columnStarts, col),
     };
 
     const size = renderInfo.input.size;
@@ -782,7 +877,7 @@ export function calcScrollOffsetY(
 
     const cell = {
         top: getStarts(renderInfo.rowStarts, row),
-        bottom: calcLength(renderInfo.rowLength, 0, row + 1),
+        bottom: getEnd(renderInfo.rowLength, renderInfo.rowStarts, row),
     };
 
     const size = renderInfo.input.size;

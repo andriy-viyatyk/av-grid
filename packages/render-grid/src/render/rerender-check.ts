@@ -171,10 +171,8 @@ function markDirtyWidth(
         markStickyLeftDirty(rerender, old.input);
         res = true;
     }
-    if (
-        old.input.stickyRight &&
-        dirtyIndex <= old.input.columnCount - old.input.stickyRight
-    ) {
+    // Whatever changed first, another one inside the band may have changed too.
+    if (old.input.stickyRight) {
         markStickyRightDirty(rerender, old.input);
         res = true;
     }
@@ -203,7 +201,7 @@ function markDirtyHeight(
         return false;
     }
 
-    if (dirtyIndex < old.rendered.bottom) {
+    if (dirtyIndex <= old.rendered.bottom) {
         range(Math.max(dirtyIndex, old.rendered.top), old.rendered.bottom).forEach(
             (i) => {
                 rerender.rows[i] = true;
@@ -215,10 +213,7 @@ function markDirtyHeight(
         markStickyTopDirty(rerender, old.input);
         res = true;
     }
-    if (
-        old.input.stickyBottom &&
-        dirtyIndex <= old.input.rowCount - old.input.stickyBottom
-    ) {
+    if (old.input.stickyBottom) {
         markStickyBottomDirty(rerender, old.input);
         res = true;
     }
@@ -401,7 +396,8 @@ export function prepareRerender(
             markVisibleRowDirty(res, old, input);
             empty = false;
         }
-    } else if (markDirtyHeight(res, old, rowLength)) {
+    } else if (old.rowLength !== rowLength && markDirtyHeight(res, old, rowLength)) {
+        // The same array is the same heights, which is how a frame says that no row changed.
         empty = false;
     }
 

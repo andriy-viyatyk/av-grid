@@ -271,6 +271,38 @@ describe("prepareRerender", () => {
             expect(dirtyColumns(res)).toContain(1);
         });
 
+        it("marks a sticky-right column whose own width changed, not only what is before it", () => {
+            const old = makeOld({ stickyRight: 2, columnWidth: () => 100 });
+            const widened = [...(old.columnLength as number[])];
+            widened[9] = 180;
+
+            const res = prepareRerender(
+                undefined,
+                old,
+                sameInput(old),
+                widened,
+                old.rowLength,
+            );
+
+            expect(dirtyColumns(res)).toEqual([8, 9]);
+        });
+
+        it("marks the last rendered row when it is the first one that changed", () => {
+            const old = makeOld({ rowHeight: () => 20 });
+            const grown = [...(old.rowLength as number[])];
+            grown[old.rendered.bottom] = 50;
+
+            const res = prepareRerender(
+                undefined,
+                old,
+                sameInput(old),
+                old.columnLength,
+                grown,
+            );
+
+            expect(dirtyRows(res)).toEqual([old.rendered.bottom]);
+        });
+
         it("returns null when the length arrays are equal", () => {
             const old = makeOld({ columnWidth: () => 100 });
             const identical = [...(old.columnLength as number[])];

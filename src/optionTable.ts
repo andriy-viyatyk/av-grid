@@ -16,7 +16,7 @@
  * prop that went away, and it means the same here as leaving the option out of `create()`.
  */
 
-import { defaultRowHeight, type RenderGridShellOptions } from "av-render-grid";
+import { defaultRowHeight, type LengthFunc, type RenderGridShellOptions } from "av-render-grid";
 import type { AVGridModel } from "./model/AVGridModel";
 import {
     CALLBACK_OPTION_KEYS,
@@ -51,7 +51,7 @@ const DEFAULT_OVERSCAN_COLUMN = 1;
 export interface OptionTarget<R> {
     readonly model: AVGridModel<R>;
     /** The engine's `rowHeight`, which `rowHeight`, `headerHeight` and column groups decide. */
-    engineRowHeight(): number | ((row: number) => number);
+    engineRowHeight(): number | LengthFunc;
     /** The engine's `height`, which depends on `growToHeight` and on the host element. */
     rootHeight(): string | undefined;
     injectStyles(): void;
@@ -134,9 +134,9 @@ const OPTION_TABLE: OptionTable = {
                 current && columnKeys(current.columns),
                 Boolean(next.externalFilter),
             ),
-        set: (model, next) => {
-            // The rows first, because applying the columns is what runs the row pipeline.
-            model.options.rows = next.rows;
+        set: (model, next, given) => {
+            // The rows first, because the columns are applied to them.
+            if (given.has("rows")) model.models.rows.takeRows(next.rows);
             model.setColumns(next.columns);
         },
     },

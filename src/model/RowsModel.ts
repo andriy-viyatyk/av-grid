@@ -11,6 +11,13 @@
  * `filterRows` returns the *same array* when there is nothing to apply, so an unsorted,
  * unfiltered `setRows()` on 100k rows copies nothing.
  *
+ * ### Columns that changed
+ *
+ * A width or an order says nothing about the rows, and a hidden column only to a search. So a column
+ * change does not simply run the pipeline again: this model compares what the search and the filters
+ * read from the columns with what they read last time (`filterInputs`), and `SortColumnModel` does the
+ * same for the sort.
+ *
  * ### The order that is held steady
  *
  * Without it, editing the cell a grid is sorted or filtered by makes the row jump out from under
@@ -32,9 +39,9 @@
  * a value in the wrong row sooner or later.
  */
 
-import { filterRows } from "../gridUtils";
+import { filterInputs, filterRows } from "../gridUtils";
 import { recheckInferredRowKey, warnOnRepeatedRowKeys } from "../validate";
-import type { SortColumn } from "../types";
+import type { Filter, SortColumn } from "../types";
 import type { AVGridDataChangeEvent } from "./AVGridData";
 import type { AVGridModel } from "./AVGridModel";
 import { RowCarry } from "./RowCarry";
@@ -55,6 +62,11 @@ export class RowsModel<R> {
 
     /** A host's own `getRowKey` is checked once, on the first rows there are. */
     private hostKeysChecked = false;
+
+    /** What the search and the filters read from the columns when the pipeline last ran. */
+    private filteredBy: readonly unknown[] = [];
+    /** New rows are in the options, and the columns they came with are about to run the pipeline. */
+    private rowsTaken = false;
 
     // --- the order that is held steady ---
     /** Open `holdOrder()`s. */
@@ -280,6 +292,12 @@ export class RowsModel<R> {
         warnOnRepeatedRowKeys(getRowKey, rows);
     };
 
+    /** Take the rows that come with new columns. Applying those shows both, in one step. */
+    takeRows = (rows: readonly R[]): void => {
+        this.model.options.rows = rows;
+        this.rowsTaken = true;
+    };
+
     /** Re-run filter → sort and hand the result to the render layer. */
     updateRows = (): void => {
         try {
@@ -292,6 +310,8 @@ export class RowsModel<R> {
     };
 
     private runPipeline = (): void => {
+        this.rowsTaken = false;
+        this.filteredBy = this.filterInputs();
         this.checkRowKeys();
         // Before the freeze check: what a cell highlights is a function of the search string,
         // not of which rows are on screen, and a frozen grid is still painting them.
@@ -336,28 +356,34 @@ export class RowsModel<R> {
      */
     private steadyRows(source: readonly R[], carry: RowCarry<R>): readonly R[] | undefined {
         const shown = this.model.data.rows;
-        const staying = new Set<R>();
+        const found: R[] = [];
         for (const row of shown) {
             const now = carry.find(row, this.reported);
-            if (now !== undefined) staying.add(now);
+            if (now !== undefined) found.push(now);
         }
-        if (!staying.size) return undefined;
+        if (!found.length) return undefined;
 
         for (const row of this.reported) {
             // Answered with a new object. The new one is reported when it is edited itself.
             if (carry.find(row, this.reported) !== row) this.reported.delete(row);
         }
 
-        const appearing =
-            staying.size === source.length
-                ? []
-                : this.filter(source.filter((row) => !staying.has(row)));
         let rows: R[];
-        if (this.sorts) {
-            rows = [...staying, ...this.sort(appearing)];
+        if (found.length === source.length && carry.isOneToOne(this.reported)) {
+            // The usual answer to an edit: all of them are there, so none is left to appear.
+            rows = this.sorts ? found : source.slice();
         } else {
-            const displayed = new Set([...staying, ...appearing]);
-            rows = source.filter((row) => displayed.has(row));
+            const staying = new Set(found);
+            const appearing =
+                staying.size === source.length
+                    ? []
+                    : this.filter(source.filter((row) => !staying.has(row)));
+            if (this.sorts) {
+                rows = [...staying, ...this.sort(appearing)];
+            } else {
+                const displayed = new Set([...staying, ...appearing]);
+                rows = source.filter((row) => displayed.has(row));
+            }
         }
 
         this.pipelineSkipped = true;
@@ -387,11 +413,21 @@ export class RowsModel<R> {
             rows,
             this.model.data.columns,
             this.model.options.searchString,
-            this.model.options.externalFilter
-                ? undefined
-                : this.model.options.filters,
+            this.appliedFilters,
             this.model.options.columns,
         );
+
+    private filterInputs = (): unknown[] =>
+        filterInputs(
+            this.model.data.columns,
+            this.model.options.searchString,
+            this.appliedFilters,
+            this.model.options.columns,
+        );
+
+    private get appliedFilters(): Filter[] | undefined {
+        return this.model.options.externalFilter ? undefined : this.model.options.filters;
+    }
 
     /**
      * Does the grid order the rows? Not under `externalSort`, where the host owns the order: the
@@ -455,10 +491,13 @@ export class RowsModel<R> {
         }
 
         if (e.columns) {
-            // Column changes matter because the search string is matched against the
-            // *displayed* value of every column. `ColumnsModel.setColumns` settles the open
-            // editor once every other model has heard about the columns too.
-            this.runPipeline();
+            // `ColumnsModel.setColumns` settles the open editor once every other model has heard
+            // about the columns too.
+            if (this.rowsTaken || !sameItems(this.filteredBy, this.filterInputs())) {
+                this.runPipeline();
+            } else {
+                this.model.update({ all: true });
+            }
         }
 
         if (e.rows) {
@@ -485,4 +524,8 @@ export class RowsModel<R> {
         next.splice(insertIndex ?? next.length, 0, ...rows);
         this.model.data.rows = next;
     };
+}
+
+function sameItems(a: readonly unknown[], b: readonly unknown[]): boolean {
+    return a.length === b.length && a.every((item, i) => Object.is(item, b[i]));
 }

@@ -271,6 +271,38 @@ export function filterRows<R>(
     });
 }
 
+/** Where a column stands and how wide it is. No search and no filter depends on it. */
+const LAYOUT_FIELDS: ReadonlySet<string> = new Set<keyof Column>(["width", "hidden"]);
+
+/**
+ * Everything the columns say to a `filterRows` with these arguments, written out flat: while it is
+ * the same, item by item, the same rows pass. With neither a search nor a filter it always is.
+ *
+ * All that a column says and not a list of fields, because `formatValue` and a filter's `match` are
+ * handed the whole column. Written out, because a host may change a column object in place.
+ */
+export function filterInputs<R>(
+    columns: readonly Column<R>[],
+    searchString?: string,
+    filters?: readonly Filter[],
+    filterColumns: readonly Column<R>[] = columns,
+): unknown[] {
+    // By key, because a row passes or not whichever column is searched first.
+    const searched = searchWords(searchString).length
+        ? [...columns].sort((a, b) => (String(a.key) < String(b.key) ? -1 : 1))
+        : [];
+    const filtered = (filters ?? []).map(({ columnKey }) =>
+        filterColumns.find((c) => String(c.key) === columnKey),
+    );
+    // Two lists: hiding a filtered column takes it out of the search and not out of the filter.
+    return [searched.length, ...[...searched, ...filtered].flatMap(columnFacts)];
+}
+
+function columnFacts<R>(column: Column<R> | undefined): unknown[] {
+    const facts = Object.entries(column ?? {}).filter(([name]) => !LAYOUT_FIELDS.has(name));
+    return [facts.length, ...facts.flat()];
+}
+
 /**
  * Gather same-`group` columns together, stably: each group stays anchored where it first
  * appears, ungrouped columns keep their positions relative to the groups around them. Returns

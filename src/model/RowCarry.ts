@@ -40,12 +40,27 @@ export class RowCarry<R> {
 
     /** The row now, or `undefined` when it is gone. `trusted` rows may be told by position alone. */
     find(row: R, trusted: ReadonlySet<R>): R | undefined {
-        if (this.inPlace === undefined) this.inPlace = this.matchPlaces();
-        const there = this.inPlace?.get(row);
+        const there = this.places?.get(row);
         if (there !== undefined && (!this.guessed.has(row) || trusted.has(row))) return there;
 
         this.objects ??= new Set(this.after);
         return this.objects.has(row) ? row : this.byKey(this.getRowKey(row));
+    }
+
+    /**
+     * Did no row come, go or move? Then `find`, asked for every old row with the same `trusted`,
+     * gives every new row, each for the one that stood in its place.
+     */
+    isOneToOne(trusted: ReadonlySet<R>): boolean {
+        return (
+            this.places?.size === this.after.length &&
+            [...this.guessed].every((row) => trusted.has(row))
+        );
+    }
+
+    private get places(): Map<R, R> | null {
+        if (this.inPlace === undefined) this.inPlace = this.matchPlaces();
+        return this.inPlace;
     }
 
     private matchPlaces(): Map<R, R> | null {

@@ -613,7 +613,7 @@ See [The context menu](#the-context-menu).
 | `onColumnResize` | `(columnKey: string, width: number) => void` | A column was resized. |
 | `onColumnsReorder` | `(sourceKey: string, targetKey: string) => void` | Columns were dragged into a new order. |
 | `onColumnsChange` | `(columns: Column<R>[]) => void` | Any change to the column set, whatever caused it. Setting columns equal to the current ones is not a change, so echoing the value back cannot loop. |
-| `onVisibleRowsChange` | `(rows: readonly R[]) => void` | The displayed row set changed — a sort, a filter, or `setRows()`, also while an edit holds the order. |
+| `onVisibleRowsChange` | `(rows: readonly R[]) => void` | The displayed row set changed — a sort, a filter, or `setRows()`, also while an edit holds the order. Not for a column that was resized or moved. |
 | `onScrollChange` | `(scroll: { scrollTop: number; scrollLeft: number }) => void` | Called after each scroll event the visible grid acts on. No call while the grid is hidden. |
 | `onFocusChange` | `(focus: CellFocus<R> \| undefined) => void` | The focused cell or the range around it changed. Once per cell during a drag, not once per pointer move. |
 | `onTreeToggle` | `(row: R, expanded: boolean) => void` | A tree row's chevron was pressed, or `→` / `←` on its focused tree cell. **Its presence turns the gesture on**; without it the tree is static. See [Tree column](#tree-column--treecolumn). |
@@ -1250,7 +1250,7 @@ what `getRowKey` returns.
 | `getVisibleRows()` | `readonly R[]` | What is on screen — after filtering and sorting. |
 | `setRows(rows)` | `void` | Keeps the scroll position, also when new rows move the focused one, and repaints without a teardown. After an edit in a sorted or filtered grid it also keeps the order of the rows already shown — see [Editing](#editing). |
 | `getColumns()` | `Column<R>[]` | Without the checkbox column — that one is the grid's. |
-| `setColumns(columns)` | `void` | Validated exactly as at `create()`, against the current rows. To change the data set, pass `columns` and `rows` to one `setOptions()` call: the new columns are then checked and measured against the new rows. |
+| `setColumns(columns)` | `void` | Validated exactly as at `create()`, against the current rows. To change the data set, pass `columns` and `rows` to one `setOptions()` call: the new columns are then checked and measured against the new rows. The rows are searched, filtered and sorted again only when a column they are searched, filtered or sorted by is another one than before: a new `width` or another order is not, and `hidden` counts only while there is a `searchString`. A change *behind* a column's function, such as a variable your `formatValue` reads, cannot be seen: follow it with `setRows(grid.getRows())`. |
 
 ### Rows and columns
 

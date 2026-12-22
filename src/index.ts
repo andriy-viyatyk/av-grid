@@ -193,6 +193,7 @@ export type {
     RenderSizeOptional,
     Percent,
     ElementLength,
+    LengthFunc,
     RenderCellMap,
     RowAlign,
     RenderRect,

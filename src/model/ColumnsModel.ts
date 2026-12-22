@@ -24,7 +24,7 @@ export class ColumnsModel<R> {
      * The checkbox column, built on first use and then kept.
      *
      * Stable identity matters: `AVGridData.columns` compares by identity, so a fresh object
-     * per `updateColumnsData` would report a column change — and therefore re-run the row
+     * per `updateColumnsData` would be another column to a search — and therefore re-run the row
      * pipeline — every time anything touched the column set. Lazy because the column's hooks
      * read `model.models.selected`, which does not exist yet while this constructor runs.
      */

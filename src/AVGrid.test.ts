@@ -2885,6 +2885,29 @@ describe("headerHeight — a header that does not grow with the rows", () => {
         expect(header(grid, "name").style.height).toBe("40px");
     });
 
+    it("lays the rows out once: a scroll and a repaint reuse them, a height change does not", async () => {
+        const grid = create({ rows: people, columns, rowHeight: 40, headerHeight: 24 });
+        await settle();
+        const { model } = grid.render;
+        const layout = () => model.renderInfo.current.rowLength as number[];
+        const first = layout();
+        const frame = model.renderInfo.current;
+        grid.refresh();
+        await settle();
+        expect(model.renderInfo.current).not.toBe(frame);
+        expect(layout()).toBe(first);
+
+        grid.setOptions({ rowHeight: 50 });
+        expect(layout()).toEqual([24, ...people.map(() => 50)]);
+        grid.setOptions({ headerHeight: 30, footerRows: [{ id: 0 }] as any });
+        expect(layout()).toEqual([30, ...people.map(() => 50), 50]);
+        grid.setColumns(groupedColumns);
+        expect(layout()[0]).toBe(60);
+        grid.setRows(people.slice(0, 1));
+        await settle();
+        expect(layout()).toEqual([60, 50, 50]);
+    });
+
     it("identity: the same (rowHeight, band, groups) triple resolves to the same function", async () => {
         const grid = create({ rows: people, columns, rowHeight: 40, headerHeight: 24 });
         await settle();

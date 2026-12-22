@@ -117,7 +117,9 @@ av-grid/
 
 Tests sit next to their subject as `*.test.ts`. The exception is `src/overlaps.test.ts`: its subject
 is two things at once (an edit, a cut or a paste in progress × new data, a throwing callback), and
-each scenario checks which row and column was written. Everything runs in the node environment except
+each scenario checks which row and column was written. Two more compare what is *kept* with what would
+be computed anew, after random changes: `rowLayout.test.ts` in the engine (row heights between
+frames) and `src/columnChanges.test.ts` (rows across a column change). Everything runs in the node environment except
 `RenderGrid.test.ts`, `AVGrid.test.ts`, `MeasuredRowGrid.test.ts` and
 `react/AVGridReact.test.tsx`, which need a DOM and opt into happy-dom with a per-file
 `// @vitest-environment happy-dom` docblock.

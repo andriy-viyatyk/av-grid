@@ -283,6 +283,33 @@ left the root at its original 400px with `max-height: unset`.
 A `setOptions` that touches none of them costs nothing: every write goes through the same
 skip-if-unchanged path the constructor uses, and no paint is forced.
 
+### Rows of different heights — `rowHeight` as a function
+
+```js
+rowHeight: (row) => (entries[row].detailsOpen ? 120 : 24),
+```
+
+**The function may answer differently at any time.** The engine asks it for every row on every
+recompute, so it finds a height that changed even when nobody told it. To have the change drawn at
+once instead of on the next scroll, call `update({ fromRow: row })`. What is kept from one frame to
+the next is the arithmetic, not the answers: with 100,000 rows a scroll frame spends well under a
+millisecond on asking.
+
+**A function that knows when its answers change can say so**, and is then not asked at all:
+
+```js
+const heights = new Array(100_000).fill(24);
+const rowHeight = Object.assign((row) => heights[row], { version: 0 });
+
+heights[7] = 60;
+rowHeight.version++;                       // without this line, row 7 stays 24 px
+grid.model.update({ fromRow: 7 });
+```
+
+`version` is a promise: the same function with the same `version` gives the same height for every
+index. Rows added at the end need no new version, the engine asks for those. Leave it out when a
+change could be missed. It is read for `rowHeight` only, not for `columnWidth`.
+
 ### Row heights measured from the DOM — `MeasuredRowGrid`
 
 `rowHeight` accepts a function, which covers every height that can be **computed**. It does not
@@ -333,7 +360,7 @@ benchmark measures the same path it always did.
 |---|---|
 | `minRowHeight` | Floor for every height, measured or hinted. Defaults to **24**. |
 | `maxRowHeight` | Ceiling for every height. Unbounded when absent. |
-| `getInitialRowHeight(row)` | A height already known from somewhere other than the DOM — a cached measurement, a value stored with the record. Used until the row is measured, so the first paint is close instead of uniform. Clamped like a measurement. |
+| `getInitialRowHeight(row)` | A height already known from somewhere other than the DOM — a cached measurement, a value stored with the record. Used until the row is measured, so the first paint is close instead of uniform. Clamped like a measurement. It may change its answer at any time, so it is asked for every row without a measurement on every recompute: keep it a lookup. |
 | `preferMinHeightForNewRows` | Estimate a never-measured row at `minRowHeight` rather than at the last measured height. Right for a list that appends short entries to a tail the user is watching. |
 | `rowHeight` | The last-resort estimate, when there is no hint and nothing has been measured. Only a **number** is read here. |
 

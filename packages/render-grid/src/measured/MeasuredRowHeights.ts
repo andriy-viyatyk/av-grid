@@ -7,7 +7,7 @@
  * and the engine underneath. Keeping the split is deliberate — the policy is the part worth
  * unit-testing without a browser, and the part a host might want to drive itself.
  *
- * Three things here are load bearing, and each is easy to lose in a rewrite:
+ * Four things here are load bearing, and each is easy to lose in a rewrite:
  *
  * 1. **`rowHeight` has one identity for the lifetime of this object.** `RenderGridModel`
  *    compares `rowHeight` by identity in `inputChanged()`, so handing it a fresh closure on
@@ -17,14 +17,17 @@
  * 2. **A measurement is committed on a 50 ms per-row debounce**, not immediately. A cell settles
  *    over several frames — fonts load, images decode, a `ResizeObserver` fires two or three
  *    times — and committing each of those writes geometry the engine then has to repaint from.
- * 3. **A commit marks `{ fromRow: row }`, never `{ rows: [row] }`.** Changing a row's height
+ * 3. **`rowHeight.version` moves with every answer that can change**, which is what lets the engine
+ *    keep the heights between frames. A hint is the host's to change at any time, so a policy with
+ *    `getInitialRowHeight` promises nothing and is asked for every row.
+ * 4. **A commit marks `{ fromRow: row }`, never `{ rows: [row] }`.** Changing a row's height
  *    moves every row below it and changes the total scrollable height; it does not change what
  *    any of them draws. See `RerenderInfo.fromRow`.
  */
 
 import { debounce } from "../core/debounce";
 import { defaultRowHeight } from "../render/RenderGridModel";
-import type { ElementLength, RerenderInfo } from "../render/types";
+import type { ElementLength, LengthFunc, RerenderInfo } from "../render/types";
 
 /** Milliseconds a row's measurements are coalesced for before the geometry is told. */
 export const MEASURED_ROW_DEBOUNCE_MS = 50;
@@ -87,11 +90,17 @@ export class MeasuredRowHeights {
     private props: MeasuredRowHeightOptions;
     private geometry: MeasuredRowGeometry | null = null;
     private lastHeight = 0;
+
+    /** Counts what changed an answer: a commit, and another assumption for the rows without one. */
+    private changes = 0;
+    private countedAssumption?: number;
+
     private live = true;
     private isDisposed = false;
 
     constructor(props: MeasuredRowHeightOptions) {
         this.props = props;
+        Object.defineProperty(this.rowHeight, "version", { get: () => this.version });
     }
 
     /**
@@ -99,7 +108,7 @@ export class MeasuredRowHeights {
      *
      * **Its identity never changes.** Read the class comment before touching this.
      */
-    readonly rowHeight = (row: number): number => {
+    readonly rowHeight: LengthFunc = (row: number): number => {
         const measured = this.committed[row];
         if (measured !== undefined) return measured;
 
@@ -108,10 +117,7 @@ export class MeasuredRowHeights {
         // narrower viewport must not be able to produce a row shorter than `minRowHeight`.
         if (hint !== undefined) return this.clamp(hint);
 
-        if (this.props.preferMinHeightForNewRows) {
-            return this.props.minRowHeight || this.fallbackHeight;
-        }
-        return this.lastHeight || this.fallbackHeight;
+        return this.assumedHeight;
     };
 
     get disposed(): boolean {
@@ -167,6 +173,24 @@ export class MeasuredRowHeights {
         this.updaters.clear();
     }
 
+    /** What a row is taken to be while nothing is known about it. */
+    private get assumedHeight(): number {
+        if (this.props.preferMinHeightForNewRows) {
+            return this.props.minRowHeight || this.fallbackHeight;
+        }
+        return this.lastHeight || this.fallbackHeight;
+    }
+
+    /** See `LengthFunc.version`. The props are read, not trusted: a host may change them in place. */
+    private get version(): number | undefined {
+        if (this.props.getInitialRowHeight) return undefined;
+        if (this.assumedHeight !== this.countedAssumption) {
+            this.countedAssumption = this.assumedHeight;
+            this.changes++;
+        }
+        return this.changes;
+    }
+
     private get fallbackHeight(): number {
         return typeof this.props.rowHeight === "number"
             ? this.props.rowHeight
@@ -205,6 +229,7 @@ export class MeasuredRowHeights {
 
         this.lastHeight = height;
         this.committed[row] = height;
+        this.changes++;
         // Geometry, not content. Every row below this one now starts somewhere else.
         this.geometry?.update({ fromRow: row });
     }

@@ -27,8 +27,26 @@ import type { RowCompare, SortColumn, SortState } from "../types";
 import type { AVGridDataChangeEvent } from "./AVGridData";
 import type { AVGridModel } from "./AVGridModel";
 
+/** One column of a multi-sort: all that decides its part of the order. */
+interface SortLevel<R> {
+    key: string;
+    sign: 1 | -1;
+    rowCompare?: RowCompare<R>;
+    sortValue?: (row: R) => any;
+}
+
+/** A multi-sort as one projection and one comparator over what it projects. */
+interface CompositeSort<R> {
+    levels: SortLevel<R>[];
+    sortValue: (row: R) => any[];
+    rowCompare: RowCompare<any>;
+}
+
 export class SortColumnModel<R> {
     readonly model: AVGridModel<R>;
+
+    /** The last one composed. The same levels get the same functions back — see `compose`. */
+    private composite?: CompositeSort<R>;
 
     constructor(model: AVGridModel<R>) {
         this.model = model;
@@ -153,8 +171,8 @@ export class SortColumnModel<R> {
         // `sortValue` both resolve to the *value* comparator, so the identity that moved is the
         // projection's, not the comparator's.
         //
-        // (The multi-sort path builds fresh closures on every resolve, so its identity always
-        // changes and this fallback never fires for it — harmless, but worth knowing.)
+        // (In a multi-sort the direction is part of the comparator, so another direction is
+        // another identity and this fallback never fires for it.)
         if (
             this.model.data.rowCompare === before &&
             this.model.data.sortValue === beforeSortValue
@@ -166,7 +184,9 @@ export class SortColumnModel<R> {
     };
 
     private onDataChange = (e: AVGridDataChangeEvent): void => {
-        // A new column set may carry a different `rowCompare` for the sorted column.
+        // A new column set may carry a different `rowCompare` for the sorted column. When it does
+        // not, the comparator is the same function as before, nothing is reported, and neither the
+        // rows nor an order that is held steady hear about a column that was only made wider.
         if (e.columns) this.updateRowCompare();
     };
 
@@ -181,38 +201,7 @@ export class SortColumnModel<R> {
         const sort = this.model.state.get().sort;
 
         if (sort !== undefined && Array.isArray(sort)) {
-            // Multi-sort: one decorate tuple, one composite comparator. Direction lives here
-            // as a per-level sign — RowsModel sees no `.direction` on an array and never
-            // reverses. A level with a `rowCompare` puts the *row* in its tuple slot, so the
-            // pairwise contract holds; every other level pre-projects its value once per row.
-            const compareValues = defaultCompare();
-            const levels = (sort as readonly SortColumn[]).map(
-                ({ key, direction }) => {
-                    // Identity, not geometry: a hidden column keeps its `sortValue` / `rowCompare`.
-                    const col = this.model.models.columns.columnByKey(key);
-                    return {
-                        sign: direction === "desc" ? -1 : 1,
-                        rowCompare: col?.rowCompare,
-                        value:
-                            col?.rowCompare
-                                ? undefined
-                                : (col?.sortValue ??
-                                  ((row: R) => (row as any)[key])),
-                    };
-                },
-            );
-            sortValue = (row: R) =>
-                levels.map((l) => (l.value ? l.value(row) : row));
-            rowCompare = (a: any, b: any): number => {
-                for (let i = 0; i < levels.length; i++) {
-                    const l = levels[i];
-                    const c = l.rowCompare
-                        ? l.rowCompare(a[i], b[i])
-                        : compareValues(a[i], b[i]);
-                    if (c) return l.sign * c;
-                }
-                return 0;
-            };
+            ({ sortValue, rowCompare } = this.compose(sort as readonly SortColumn[]));
         } else if (sort) {
             const single = sort as SortColumn;
             const col = this.model.models.columns.columnByKey(single.key);
@@ -233,4 +222,61 @@ export class SortColumnModel<R> {
         this.model.data.rowCompare = rowCompare;
         this.model.data.change();
     };
+
+    /**
+     * Multi-sort: one decorate tuple, one composite comparator. Direction lives here as a per-level
+     * sign — RowsModel sees no `.direction` on an array and never reverses. A level with a
+     * `rowCompare` puts the *row* in its tuple slot, so the pairwise contract holds; every other
+     * level pre-projects its value once per row.
+     *
+     * Like the memorized `defaultCompare`, it answers the same question with the same functions:
+     * their identity is how `AVGridData` tells whether the order changed.
+     */
+    private compose(sort: readonly SortColumn[]): CompositeSort<R> {
+        const levels = sort.map(({ key, direction }): SortLevel<R> => {
+            // Identity, not geometry: a hidden column keeps its `sortValue` / `rowCompare`.
+            const col = this.model.models.columns.columnByKey(key);
+            return {
+                key,
+                sign: direction === "desc" ? -1 : 1,
+                rowCompare: col?.rowCompare,
+                sortValue: col?.rowCompare ? undefined : col?.sortValue,
+            };
+        });
+        if (this.composite && sameLevels(this.composite.levels, levels)) return this.composite;
+
+        const compareValues = defaultCompare();
+        const values = levels.map(({ key, rowCompare, sortValue }) => {
+            if (rowCompare) return (row: R) => row;
+            return sortValue ?? ((row: R) => (row as any)[key]);
+        });
+        this.composite = {
+            levels,
+            sortValue: (row) => values.map((value) => value(row)),
+            rowCompare: (a: any, b: any): number => {
+                for (let i = 0; i < levels.length; i++) {
+                    const l = levels[i];
+                    const c = l.rowCompare
+                        ? l.rowCompare(a[i], b[i])
+                        : compareValues(a[i], b[i]);
+                    if (c) return l.sign * c;
+                }
+                return 0;
+            },
+        };
+        return this.composite;
+    }
+}
+
+function sameLevels<R>(a: readonly SortLevel<R>[], b: readonly SortLevel<R>[]): boolean {
+    return (
+        a.length === b.length &&
+        a.every(
+            (level, i) =>
+                level.key === b[i].key &&
+                level.sign === b[i].sign &&
+                level.rowCompare === b[i].rowCompare &&
+                level.sortValue === b[i].sortValue,
+        )
+    );
 }

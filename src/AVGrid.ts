@@ -37,7 +37,12 @@
 import { isChromeColumn, isPinnedLeft, sortAsList } from "./gridUtils";
 import { GroupHeader } from "./view/GroupHeader";
 import { AVGridModel } from "./model/AVGridModel";
-import { RenderGrid, type RenderCellFunc, type RowAlign } from "av-render-grid";
+import {
+    RenderGrid,
+    type LengthFunc,
+    type RenderCellFunc,
+    type RowAlign,
+} from "av-render-grid";
 import { injectStyles } from "./styles/av-grid.css";
 import { renderDataCell, renderFooterCell } from "./view/DataCell";
 import { renderHeaderCell } from "./view/HeaderCell";
@@ -193,7 +198,7 @@ export class AVGrid<R = any> {
     private readonly groupHeader: GroupHeader<R>;
     private readonly dataSubscription: { unsubscribe: () => void };
     /** The cached per-row height function for the two-row header — see `engineRowHeight`. */
-    private rowHeightFn?: (row: number) => number;
+    private rowHeightFn?: LengthFunc;
     private rowHeightFnKey?: string;
     private destroyed = false;
     /** Warn once per grid, not once per stale call — a dead timer can fire a lot. */
@@ -1359,8 +1364,11 @@ export class AVGrid<R = any> {
      * detects a rowHeight change by identity, so the same (rowHeight, band, groups-on) triple
      * must resolve to the same function across calls. A grid that sets neither gets the plain
      * number, exactly as before `headerHeight` existed.
+     *
+     * The function closes over two numbers and never answers differently, so its `version` never
+     * moves: the engine lays 100,000 rows out once instead of on every frame.
      */
-    private engineRowHeight(): number | ((row: number) => number) {
+    private engineRowHeight(): number | LengthFunc {
         const rowHeight = this.model.options.rowHeight;
         const band = this.model.headerBand();
         const hasGroups = this.model.data.hasGroups;
@@ -1369,7 +1377,10 @@ export class AVGrid<R = any> {
         const key = `${rowHeight}:${header}`;
         if (!this.rowHeightFn || this.rowHeightFnKey !== key) {
             this.rowHeightFnKey = key;
-            this.rowHeightFn = (row: number) => (row === 0 ? header : rowHeight);
+            this.rowHeightFn = Object.assign(
+                (row: number) => (row === 0 ? header : rowHeight),
+                { version: 0 },
+            );
         }
         return this.rowHeightFn;
     }
