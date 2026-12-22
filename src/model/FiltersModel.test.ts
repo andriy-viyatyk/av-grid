@@ -216,6 +216,115 @@ describe("FiltersModel", () => {
             });
             expect(names(model)).toEqual(["Grace"]);
         });
+
+        /** Rows whose `first` is a name and whose `due` is whatever the test is about. */
+        function modelOf(values: unknown[], column: Record<string, any> = {}) {
+            const { model } = makeModel({
+                rows: values.map((due, i) => ({ id: i, first: `n${i}`, due })) as any,
+                columns: [{ key: "first" }, { key: "due", ...column }] as any,
+            });
+            const filters = model.models.filters;
+            const choose = (label: string) => {
+                const options = filters.getOptions("due") as any[];
+                filters.applyFilter({
+                    columnKey: "due",
+                    value: options.filter((o) => o.label === label),
+                });
+                return names(model);
+            };
+            return { model, filters, choose };
+        }
+
+        it("offers a date once, however many rows hold it", () => {
+            const day = "2026-01-01T00:00:00.000Z";
+            const { filters, choose } = modelOf([new Date(day), new Date(day), new Date(0)], {
+                displayFormat: "date",
+            });
+            const options = filters.getOptions("due") as any[];
+            expect(options.map((o) => o.value)).toEqual([new Date(0), new Date(day)]);
+            expect(choose(new Date(day).toLocaleDateString())).toEqual(["n0", "n1"]);
+        });
+
+        it.each([
+            ["NaN", [1, NaN, NaN], "NaN", ["n1", "n2"]],
+            ["an invalid date", [new Date("x"), new Date("y")], "Invalid Date", ["n0", "n1"]],
+            ["an object, by its content", [{ a: 1 }, { a: 1 }], "[object Object]", ["n0", "n1"]],
+            ["zero and not the empty text", [0, "", null], "0", ["n0"]],
+            ["null and not undefined", [null, undefined], "(null)", ["n0"]],
+        ])("offers %s once and finds its rows", (_what, values, label, found) => {
+            const { choose } = modelOf(values);
+            expect(choose(label)).toEqual(found);
+        });
+
+        it.each(["(undefined)", "(null)", "5", "true"])(
+            "finds the rows of %s again when the filters come back from JSON",
+            (label) => {
+                const { model, filters, choose } = modelOf([undefined, null, 5, true]);
+                const found = choose(label);
+                expect(found).toHaveLength(1);
+
+                const stored = JSON.parse(JSON.stringify(filters.getFilters()));
+                const applied = filters.getFilters();
+                filters.clearFilters();
+                filters.setFilters(stored);
+                expect(names(model)).toEqual(found);
+                expect(filters.getFilters()).toEqual(applied);
+            },
+        );
+
+        it("names a bare value the way the checklist does", () => {
+            const { filters } = modelOf([null, new Date(0)], { displayFormat: "date" });
+            filters.setFilters([{ columnKey: "due", value: [null, undefined, new Date(0), ""] }]);
+            expect(filters.getFilters()[0].value.map((o: any) => o.label)).toEqual([
+                "(null)",
+                "(undefined)",
+                new Date(0).toLocaleDateString(),
+                "",
+            ]);
+        });
+
+        it("searches a date by what its cell shows", () => {
+            const { model } = modelOf([new Date(2026, 0, 2), new Date(2025, 5, 7)]);
+            model.setSearchString(new Date(2026, 0, 2).toLocaleDateString());
+            expect(names(model)).toEqual(["n0"]);
+        });
+    });
+
+    describe("a custom filter whose value is an array", () => {
+        const range = {
+            name: "range",
+            create: () => ({ element: null as any, getValue: () => undefined }),
+            label: () => "",
+            match: ([from, to]: any[], row: any) => row.due >= from && row.due <= to,
+        };
+        const at = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+        const january = [at("2026-01-01"), at("2026-01-31")];
+        const february = [at("2026-02-01"), at("2026-02-28")];
+
+        it("takes a new value of the same length, and not the same one again", () => {
+            const onFiltersChange = vi.fn();
+            const { model } = makeModel({
+                columns: columns.map((c) => (c.key === "due" ? { ...c, filter: range } : c)) as any,
+                onFiltersChange,
+            });
+            const set = (value: any) =>
+                model.models.filters.setFilters([{ columnKey: "due", value }]);
+
+            set(january);
+            expect(names(model)).toEqual(["Ada", "Alan"]);
+            set(february);
+            expect(names(model)).toEqual(["Grace"]);
+            expect(onFiltersChange).toHaveBeenCalledTimes(2);
+
+            set(february.map((d) => new Date(d)));
+            expect(onFiltersChange).toHaveBeenCalledTimes(2);
+
+            // Open ends, which JSON writes as `null` both of them.
+            set([-Infinity, Infinity]);
+            set([Infinity, -Infinity]);
+            expect(onFiltersChange).toHaveBeenCalledTimes(4);
+            expect(names(model)).toEqual([]);
+        });
     });
 
     describe("notifying", () => {

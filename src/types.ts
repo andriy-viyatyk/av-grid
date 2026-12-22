@@ -43,13 +43,8 @@ export type SortState = SortColumn | readonly SortColumn[];
 
 export type DataType = "string" | "number" | "boolean";
 
-export type DisplayFormat =
-    | "text"
-    | "date"
-    | "dateTime"
-    | "phone"
-    | `date:${string}`
-    | `utcToLocal:${string}`;
+/** How a cell writes its value. For any other format, or a time zone, use `Column.formatValue`. */
+export type DisplayFormat = "text" | "date" | "dateTime" | "phone";
 
 export type Alignment = "left" | "center" | "right";
 
@@ -343,7 +338,8 @@ export interface Column<R = any> {
      * cannot disagree, and it wins over `formatValue`, `displayFormat` and the text of `render`.
      * The return value is not stringified before `copyAsJson`, so a number copies as a number.
      *
-     * Copy only: paste coerces through `validate`. See *Which hook feeds what* in
+     * Copy only: paste coerces through `validate`. And it is the *text* that it changes — pasted
+     * back into its own column, a cell brings the value the row holds. See *Which hook feeds what* in
      * [`docs/api.md`](../docs/api.md) for the whole precedence table.
      */
     copyValue?: (cell: CellContext<R>) => any;
@@ -432,8 +428,8 @@ export interface Column<R = any> {
      * ```
      *
      * Whatever it returns is compared the way the grid compares anything: numbers numerically,
-     * strings by `localeCompare`, `Date`s by instant, booleans false-first, and nullish values at
-     * the ascending end. **Read once per row**, not once per comparison — the rows are decorated
+     * strings by `localeCompare`, `Date`s by instant and booleans false-first. Values of different
+     * kinds sort by kind: missing ones, numbers, dates, text, booleans. **Read once per row**, not once per comparison — the rows are decorated
      * with their sort values, sorted, and undecorated, so a 100,000-row sort calls this 100,000
      * times rather than the ~1.7 million a comparator is called.
      *
@@ -489,8 +485,9 @@ export interface Column<R = any> {
     /**
      * Coerce/reject an edited value. Return the value to commit, or `undefined` to reject it.
      *
-     * Typed and pasted values arrive as text; the Delete key passes `undefined`. Without a
-     * `validate`, a `"number"` column writes `0` for text that is not a number.
+     * Typed and pasted values arrive as text, also those copied from this grid; the Delete key
+     * passes `undefined`. Without a `validate`, a `"number"` column writes `0` for text that is not
+     * a number, and a copied empty cell stays empty.
      */
     validate?: (column: Column<R>, row: R, value: any) => any;
     /** Choices for the in-cell editor. May be computed, and may be async. */

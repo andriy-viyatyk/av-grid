@@ -38,7 +38,7 @@
 
 import { isChromeColumn, trailingPinnedRight } from "../gridUtils";
 import type { Column } from "../types";
-import { inferRowKeyProperty } from "../validate";
+import { AVGridError, inferRowKeyProperty } from "../validate";
 import type { AVGridModel } from "./AVGridModel";
 
 export class StructureModel<R> {
@@ -127,7 +127,10 @@ export class StructureModel<R> {
         if (count < 1) return [];
         const displayed = this.model.data.rows;
         const at = index === undefined ? displayed.length : index;
-        const rows = Array.from({ length: count }, (_, i) => this.blankRow(at + i));
+        const { newRow } = this.model.options;
+        const rows = newRow
+            ? Array.from({ length: count }, (_, i) => newRow(at + i))
+            : this.blankRows(count);
         return this.addRows(rows, index, withFocus);
     };
 
@@ -315,6 +318,7 @@ export class StructureModel<R> {
         if (!columns.length) return [];
 
         const existing = this.model.options.columns;
+        this.checkNewKeys(columns, existing);
         // Unpinned columns cannot land inside the trailing `pinned: "right"` run — "append"
         // means "after the last scrolling column", or the tail would silently stop being
         // trailing. Columns that are themselves pinned right may go all the way to the end.
@@ -335,11 +339,26 @@ export class StructureModel<R> {
         return columns;
     };
 
+    /** Two columns with one key would show, sort and edit the same values. */
+    private checkNewKeys(columns: readonly Column<R>[], existing: readonly Column<R>[]): void {
+        const taken = new Set(existing.map((c) => String(c.key)));
+        for (const column of columns) {
+            const key = column?.key;
+            if (typeof key !== "string" || !key || taken.has(key)) {
+                throw new AVGridError(
+                    `Cannot add a column with the key ${JSON.stringify(key)}: ` +
+                        `a column needs a key that no other column has. ` +
+                        `If it came from \`newColumn\`, build the key from the index it is given.`,
+                );
+            }
+            taken.add(key);
+        }
+    }
+
     /** Insert `count` blank columns, built by `options.newColumn`. */
     addBlankColumns = (count = 1, index?: number): Column<R>[] => {
         if (count < 1) return [];
-        const columns = Array.from({ length: count }, () => this.blankColumn());
-        return this.addColumns(columns, index);
+        return this.addColumns(this.blankColumns(count), index);
     };
 
     deleteColumns = (columnKeys: string[]): boolean => {
@@ -473,16 +492,23 @@ export class StructureModel<R> {
         return at < 0 ? undefined : at;
     }
 
-    private blankRow(index: number): R {
-        const custom = this.model.options.newRow;
-        if (custom) return custom(index);
-
-        const row: any = {};
-        // Every added row needs its own key. With no key property to fill, `inferGetRowKey`
-        // hands out identities per object and `{}` is already unique.
+    /**
+     * Rows with nothing in them but a key of their own. With no key property to fill,
+     * `inferGetRowKey` hands out identities per object and `{}` is already unique.
+     */
+    private blankRows(count: number): R[] {
         const property = this.keyProperty();
-        if (property) row[property] = `new-${this.nextPlaceholder++}`;
-        return row as R;
+        if (!property) return Array.from({ length: count }, () => ({}) as R);
+
+        // A saved `new-1` comes back with the data, while the counter starts over with each grid.
+        // Read once per batch, not per row: a paste may add thousands.
+        const taken = new Set(this.model.options.rows.map((row) => (row as any)?.[property]));
+        return Array.from({ length: count }, () => {
+            let key: string;
+            do key = `new-${this.nextPlaceholder++}`;
+            while (taken.has(key));
+            return { [property]: key } as R;
+        });
     }
 
     private keyProperty(): string | undefined {
@@ -493,14 +519,33 @@ export class StructureModel<R> {
         return this.rowKeyProperty ?? undefined;
     }
 
-    private blankColumn(): Column<R> {
-        const custom = this.model.options.newColumn;
-        const index = this.model.options.columns.length;
-        if (custom) return custom(index);
+    /**
+     * `newColumn` is asked for the whole batch before any of it is added, so it cannot see its own
+     * earlier answers. It gets a new index each time, and one more whenever the key it returns is
+     * taken: a host that builds a key from the index finds a free one that way. A host that always
+     * returns the same key is told so by `checkNewKeys`.
+     */
+    private blankColumns(count: number): Column<R>[] {
+        const { newColumn, columns: existing } = this.model.options;
+        const taken = new Set(existing.map((c) => String(c.key)));
+        const keyOf = (column: Column<R> | undefined): string => String(column?.key);
 
-        let n = this.nextPlaceholder++;
-        const taken = new Set(this.model.options.columns.map((c) => String(c.key)));
-        while (taken.has(`column${n}`)) n = this.nextPlaceholder++;
-        return { key: `column${n}`, name: `Column ${n}` };
+        let index = existing.length;
+        return Array.from({ length: count }, () => {
+            let column: Column<R>;
+            if (newColumn) {
+                column = newColumn(index++);
+                for (let tries = taken.size; tries > 0 && taken.has(keyOf(column)); tries--) {
+                    column = newColumn(index++);
+                }
+            } else {
+                do {
+                    const n = this.nextPlaceholder++;
+                    column = { key: `column${n}`, name: `Column ${n}` };
+                } while (taken.has(keyOf(column)));
+            }
+            taken.add(keyOf(column));
+            return column;
+        });
     }
 }

@@ -21,7 +21,8 @@
  * O(n) contract in a multi-sort instead of degrading to O(n log n) calls per level.
  */
 
-import { defaultCompare, sortAsList, sortEquals } from "../gridUtils";
+import { defaultCompare } from "../cellValue";
+import { sortAsList, sortEquals } from "../gridUtils";
 import type { RowCompare, SortColumn, SortState } from "../types";
 import type { AVGridDataChangeEvent } from "./AVGridData";
 import type { AVGridModel } from "./AVGridModel";

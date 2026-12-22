@@ -54,7 +54,9 @@ av-grid/
         options.ts               ← AVGridOptions, the surface an agent writes by hand
         validate.ts              ← loud validation + inference for the minimum call
         types.ts                 ← public type surface (Column, CellFocus, Filter, …)
-        gridUtils.ts             ← formatting, comparison, row filtering
+        cellValue.ts             ← what a value is: show, parse, compare, equal — every other file asks here
+        clipboardTable.ts        ← the clipboard as a table of cells, with the values behind a grid's own copy
+        gridUtils.ts             ← row filtering, search words, column and sort questions
         column-width.ts          ← content-based width detection
         model/                   ← grid state, ported from AVGrid/model/
             AVGridModel.ts       ← the hub every other model hangs off
@@ -97,7 +99,7 @@ av-grid/
             av-grid.css.ts       ← the whole stylesheet; single source of truth
         core/                    ← framework-free primitives replacing Persephone's React deps
             events.ts            ← typed event channel
-            csv.ts               ← dependency-free CSV/TSV for the clipboard
+            csv.ts               ← dependency-free CSV/TSV, lenient for files and strict for the clipboard
             utils.ts             ← the few helpers the grid actually uses
         react/                   ← the `av-grid/react` entry; imports the core by package name
             index.ts             ← the subpath's whole surface: two components, two prop types

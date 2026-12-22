@@ -18,15 +18,26 @@
  * permission — so they are the primary path, and the async API is the fallback for the
  * programmatic `grid.copySelection()` / `grid.paste()` calls, which have no event to ride on.
  *
+ * Beside the text, a copy carries the values themselves, so that a copy and a paste between grids
+ * loses nothing. `clipboardTable.ts` says when they are used.
+ *
  * The listeners themselves live in `GridInteractions` with every other listener the grid owns;
  * this class is the logic they call.
  */
 
-import { clipboardToRecords, recordsToCsv } from "../core/csv";
-import { columnDisplayValue, isChromeColumn } from "../gridUtils";
+import { columnDisplayValue, copyText } from "../cellValue";
+import {
+    type ClipboardTable,
+    GRID_CLIPBOARD_TYPE,
+    readClipboard,
+    rememberCopiedCells,
+    textTable,
+    writeCopiedCells,
+} from "../clipboardTable";
+import { recordsToCsv } from "../core/csv";
+import { isChromeColumn } from "../gridUtils";
 import type { CellContext, Column } from "../types";
 import type { AVGridModel } from "./AVGridModel";
-import type { GridSelection } from "./FocusModel";
 import type { CellBlock } from "./WriteModel";
 
 /**
@@ -57,6 +68,69 @@ const TABLE_STYLE =
     "font-family:sans-serif;font-size:12px;border:solid 1px #c0c0c0;border-collapse:collapse";
 const CELL_STYLE = "border:none;border-bottom:solid 1px #c0c0c0;text-align:left;padding:2px 4px";
 
+/** The selected cells, as a copy reads them. Rows and columns, chrome left out. */
+interface CopiedSelection<R> {
+    columns: Column<R>[];
+    rows: readonly R[];
+    shown: any[][];
+}
+
+/** What one copy puts on the clipboard. */
+interface ClipboardContent {
+    text: string;
+    html?: string;
+    /** The values behind the text. See `clipboardTable.ts`. */
+    values?: string;
+}
+
+const isOneCell = ({ rows, columns }: CopiedSelection<any>): boolean =>
+    rows.length === 1 && columns.length === 1;
+
+const nameOf = (column: Column<any>): string => column.name ?? String(column.key);
+
+function textIn<R>(mode: CopyMode, selection: CopiedSelection<R>): string {
+    const { columns, shown } = selection;
+
+    if (mode === "copyAsJson") {
+        return JSON.stringify(
+            shown.map((cells) =>
+                Object.fromEntries(columns.map((column, i) => [String(column.key), cells[i]])),
+            ),
+            null,
+            4,
+        );
+    }
+
+    // One cell copies its bare text — no quoting, no trailing newline. Pasting a single
+    // value into a search box or a shell should give the value, not a one-field CSV of it.
+    if (isOneCell(selection) && mode === "copy") return copyText(shown[0][0]);
+
+    // Keyed by index rather than by name, so two columns sharing a name stay two columns.
+    return recordsToCsv(
+        shown.map((cells) => cells.map(copyText)),
+        columns.map((_, i) => String(i)),
+        {
+            header: mode === "copyWithHeaders",
+            headerNames: columns.map(nameOf),
+            delimiter: "\t",
+        },
+    );
+}
+
+function htmlTable<R>({ columns, shown }: CopiedSelection<R>): string {
+    const row = (texts: string[], weight: number): string =>
+        `<tr>${texts
+            .map(
+                (text) =>
+                    `<td style="${CELL_STYLE};font-weight:${weight}">${escapeHtml(text)}</td>`,
+            )
+            .join("")}</tr>`;
+
+    const head = row(columns.map(nameOf), 600);
+    const body = shown.map((cells) => row(cells.map(copyText), 400)).join("");
+    return `<table style="${TABLE_STYLE}"><thead>${head}</thead><tbody>${body}</tbody></table>`;
+}
+
 export class CopyPasteModel<R> {
     readonly model: AVGridModel<R>;
 
@@ -75,25 +149,36 @@ export class CopyPasteModel<R> {
     // -----------------------------------------------------------------------
 
     /**
-     * The columns a copy covers: the selected ones, minus the chrome, each with the index it
-     * sits at — which `render` needs and a filtered array would have lost.
+     * The selection, read once: which rows and columns, and what each cell copies.
      *
      * A status column — the checkbox — is not data, and a dragged range can still cover it.
      * The reference had no select column when it wrote this and so copied a
      * column of empty strings into the user's spreadsheet.
      */
-    private copyColumns(selection: GridSelection<R>): Array<{
-        column: Column<R>;
-        index: number;
-    }> {
-        const first = selection.colRange[0];
-        return selection.columns
-            .map((column, i) => ({ column, index: first + i }))
+    private readSelection(): CopiedSelection<R> | undefined {
+        const selection = this.model.models.focus.getGridSelection();
+        if (!selection?.rows.length) return undefined;
+        const firstCol = selection.colRange[0];
+        // With the index each sits at, which `render` needs and a filtered array would have lost.
+        const columns = selection.columns
+            .map((column, i) => ({ column, index: firstCol + i }))
             .filter((c) => !isChromeColumn(c.column));
+        if (!columns.length) return undefined;
+
+        const firstRow = selection.rowRange[0];
+        return {
+            columns: columns.map((c) => c.column),
+            rows: selection.rows,
+            shown: selection.rows.map((row, r) =>
+                columns.map(({ column, index }) =>
+                    this.cellValue(column, row, firstRow + r, index),
+                ),
+            ),
+        };
     }
 
     /**
-     * What a cell *shows*, as text.
+     * What a cell *shows*. Not made a text yet, because `copyAsJson` keeps a number a number.
      *
      * Copy has to agree with the screen, and for a column with a custom `render` the screen is
      * the only place the value exists. A computed column — `render: (c) => `${c.row.first}
@@ -112,7 +197,7 @@ export class CopyPasteModel<R> {
      * a bar, a badge, an icon — reduces to text nobody wants pasted. It is the only hook here
      * that is copy-only, and every mode goes through this method, so they cannot disagree.
      */
-    private cellText(column: Column<R>, row: R, rowIndex: number, colIndex: number): any {
+    private cellValue(column: Column<R>, row: R, rowIndex: number, colIndex: number): any {
         if (column.copyValue) {
             return column.copyValue(this.cellContext(column, row, rowIndex, colIndex));
         }
@@ -135,7 +220,7 @@ export class CopyPasteModel<R> {
     }
 
     /**
-     * The `CellContext` a hook is handed. Built only when one is set — `cellText`'s first branch
+     * The `CellContext` a hook is handed. Built only when one is set — `cellValue`'s last branch
      * is the no-hook case and allocates nothing, which is the same discipline `DataCell` keeps.
      */
     private cellContext(
@@ -157,106 +242,74 @@ export class CopyPasteModel<R> {
         };
     }
 
-    /** Reduce a fragment of markup to its text, through one reused detached element. */
+    /**
+     * Reduce a fragment of markup to its text, through one reused element. A `<template>`, because
+     * its content is inert: nothing in there loads or runs for a row nobody has scrolled to.
+     */
     private textOf(html: string): string {
         const doc = this.model.renderModel?.gridRef.current?.ownerDocument ?? document;
-        const scratch = (this.scratch ??= doc.createElement("div"));
+        const scratch = (this.scratch ??= doc.createElement("template"));
         scratch.innerHTML = html;
-        return scratch.textContent ?? "";
+        return scratch.content.textContent ?? "";
     }
 
-    private scratch?: HTMLElement;
+    private scratch?: HTMLTemplateElement;
 
     /**
      * The selection as text, in one of the four shapes. Pure — nothing touches the clipboard,
      * which is what makes it the thing to call from a test or a host that has its own transport.
      */
     selectionText(mode: CopyMode = "copy"): string {
-        const selection = this.model.models.focus.getGridSelection();
-        if (!selection) return "";
-        const columns = this.copyColumns(selection);
-        const rows = selection.rows;
-        if (!columns.length || !rows.length) return "";
-        const firstRow = selection.rowRange[0];
-
-        if (mode === "copyAsJson") {
-            return JSON.stringify(
-                rows.map((row, r) => {
-                    const record: Record<string, any> = {};
-                    for (const { column, index } of columns) {
-                        record[String(column.key)] = this.cellText(
-                            column,
-                            row,
-                            firstRow + r,
-                            index,
-                        );
-                    }
-                    return record;
-                }),
-                null,
-                4,
-            );
-        }
-
-        // One cell copies its bare text — no quoting, no trailing newline. Pasting a single
-        // value into a search box or a shell should give the value, not a one-field CSV of it.
-        if (rows.length === 1 && columns.length === 1 && mode === "copy") {
-            const value = this.cellText(
-                columns[0].column,
-                rows[0],
-                firstRow,
-                columns[0].index,
-            );
-            return value === null || value === undefined ? "" : String(value);
-        }
-
-        // Keyed by index rather than by name, so two columns sharing a name stay two columns.
-        const keys = columns.map((_, i) => String(i));
-        const records = rows.map((row, r) => {
-            const record: Record<string, any> = {};
-            columns.forEach(({ column, index }, i) => {
-                record[keys[i]] = this.cellText(column, row, firstRow + r, index);
-            });
-            return record;
-        });
-
-        return recordsToCsv(records, keys, {
-            header: mode === "copyWithHeaders",
-            headerNames: columns.map(
-                ({ column }) => column.name ?? String(column.key),
-            ),
-            delimiter: "\t",
-        });
+        const selection = this.readSelection();
+        return selection ? textIn(mode, selection) : "";
     }
 
     /** The selection as an HTML table, for the `text/html` clipboard flavour. */
     selectionHtml(): string {
-        const selection = this.model.models.focus.getGridSelection();
-        if (!selection) return "";
-        const columns = this.copyColumns(selection);
-        if (!columns.length || !selection.rows.length) return "";
-        const firstRow = selection.rowRange[0];
+        const selection = this.readSelection();
+        return selection ? htmlTable(selection) : "";
+    }
 
-        const cell = (value: unknown, weight: number): string =>
-            `<td style="${CELL_STYLE};font-weight:${weight}">${escapeHtml(
-                value === null || value === undefined ? "" : String(value),
-            )}</td>`;
+    /** Everything a copy in this mode puts on the clipboard. */
+    private clipboardContent(mode: CopyMode): ClipboardContent | undefined {
+        const selection = this.readSelection();
+        if (!selection) return undefined;
 
-        const head = `<tr>${columns
-            .map(({ column }) => cell(column.name ?? String(column.key), 600))
-            .join("")}</tr>`;
-        const body = selection.rows
-            .map(
-                (row, r) =>
-                    `<tr>${columns
-                        .map(({ column, index }) =>
-                            cell(this.cellText(column, row, firstRow + r, index), 400),
-                        )
-                        .join("")}</tr>`,
-            )
-            .join("");
+        // A blank cell is a line with nothing on it, as a spreadsheet writes it. An empty text is no
+        // copy at all: the clipboard would keep what it had, and the paste would write that.
+        const text = textIn(mode, selection) || "\n";
+        const bare = isOneCell(selection) && mode === "copy" && text !== "\n";
+        return {
+            text,
+            html: mode === "copyAsHtmlTable" ? htmlTable(selection) : undefined,
+            // The other two modes are not the cells as they are: one has a row of names above them.
+            values:
+                mode === "copy" || mode === "copyAsHtmlTable"
+                    ? this.copiedValues(selection, text, bare)
+                    : undefined,
+        };
+    }
 
-        return `<table style="${TABLE_STYLE}"><thead>${head}</thead><tbody>${body}</tbody></table>`;
+    private copiedValues(selection: CopiedSelection<R>, text: string, bare: boolean): string {
+        const { columns, rows } = selection;
+        const tree = this.model.options.treeColumn;
+        return writeCopiedCells(
+            {
+                columns: columns.map((column) => ({
+                    key: String(column.key),
+                    dataType: column.dataType,
+                    plain: !(
+                        column.copyValue ||
+                        column.formatValue ||
+                        column.render ||
+                        (tree?.path && tree.key === String(column.key))
+                    ),
+                })),
+                values: rows.map((row) => columns.map((column) => (row as any)[column.key])),
+                bare,
+            },
+            text,
+        );
     }
 
     // -----------------------------------------------------------------------
@@ -274,13 +327,13 @@ export class CopyPasteModel<R> {
         const data = e.clipboardData;
         if (!data) return false;
 
-        const text = this.selectionText(mode);
-        if (!text) return false;
+        const content = this.clipboardContent(mode);
+        if (!content) return false;
 
-        data.setData("text/plain", text);
-        if (mode === "copyAsHtmlTable") {
-            data.setData("text/html", this.selectionHtml());
-        }
+        data.setData("text/plain", content.text);
+        if (content.html) data.setData("text/html", content.html);
+        if (content.values) data.setData(GRID_CLIPBOARD_TYPE, content.values);
+        rememberCopiedCells(undefined);
         return true;
     }
 
@@ -293,11 +346,16 @@ export class CopyPasteModel<R> {
      * and inside sandboxed frames. Returns whether the text reached the clipboard.
      */
     async copySelection(mode: CopyMode = "copy"): Promise<boolean> {
-        const text = this.selectionText(mode);
-        if (!text) return false;
+        const content = this.clipboardContent(mode);
+        if (!content) return false;
 
-        if (mode === "copyAsHtmlTable") {
-            const html = this.selectionHtml();
+        const copied = await this.writeToClipboard(content);
+        if (copied) rememberCopiedCells(content.values);
+        return copied;
+    }
+
+    private async writeToClipboard({ text, html }: ClipboardContent): Promise<boolean> {
+        if (html) {
             const clipboard = navigator.clipboard as Clipboard | undefined;
             if (clipboard?.write && typeof ClipboardItem !== "undefined") {
                 try {
@@ -377,7 +435,12 @@ export class CopyPasteModel<R> {
     /** Paste from a native `paste` event. No permission prompt — the keystroke is the consent. */
     pasteFromEvent(e: ClipboardEvent): boolean {
         const text = e.clipboardData?.getData("text/plain");
-        return text ? this.pasteText(text) : false;
+        const cells = this.model.models.write.selectedCells();
+        if (!text || !cells || !this.model.options.editable) return false;
+
+        // The grid's paste from here on, also when every cell already holds what is pasted.
+        e.preventDefault();
+        return this.pasteInto(cells, readClipboard(text, e.clipboardData?.getData(GRID_CLIPBOARD_TYPE)));
     }
 
     /**
@@ -400,7 +463,7 @@ export class CopyPasteModel<R> {
             } catch {
                 return false;
             }
-            return text ? this.pasteInto(cells, text) : false;
+            return text ? this.pasteInto(cells, readClipboard(text)) : false;
         } finally {
             untrack();
         }
@@ -420,40 +483,41 @@ export class CopyPasteModel<R> {
      * A blank line is a row of blank cells, and a line shorter than the widest one is blank for the
      * rest of its cells — both clear what they land on.
      *
+     * The text is all there is to go by here: the values a copy carries belong to `paste()` and to a
+     * paste event, which read the clipboard.
+     *
      * Every cell goes through `WriteModel`, so `validate`, `onEdit` and the readonly rules apply
      * to a paste exactly as they do to typing.
      */
     pasteText(text: string): boolean {
         const cells = this.model.models.write.selectedCells();
-        return cells && text ? this.pasteInto(cells, text) : false;
+        return cells && text ? this.pasteInto(cells, textTable(text)) : false;
     }
 
-    private pasteInto(selected: CellBlock<R>, text: string): boolean {
+    private pasteInto(selected: CellBlock<R>, table: ClipboardTable): boolean {
         // A grid destroyed while the clipboard was being read. Asked before anything is added.
         if (this.model.disposed) return false;
 
         // Adding rows and columns to make room runs host code too.
         const untrack = this.model.models.rows.track(selected.rows);
         try {
-            return this.pasteRecords(selected, text);
+            return this.pasteTable(selected, table);
         } finally {
             untrack();
         }
     }
 
-    private pasteRecords(selected: CellBlock<R>, text: string): boolean {
-        const records = clipboardToRecords(text);
-        const colCount = records.reduce((widest, r) => Math.max(widest, r.length), 0);
-
+    private pasteTable(selected: CellBlock<R>, table: ClipboardTable): boolean {
+        const { rowCount, colCount } = table;
         const single = selected.rows.length === 1 && selected.columns.length === 1;
         const target = single
-            ? this.growToFit(selected, records.length, colCount)
+            ? this.growToFit(selected, rowCount, colCount)
             : this.withoutChrome(selected);
         if (!target?.rows.length || !target.columns.length) return false;
 
         const changed = this.model.models.write.writeCells(
             target,
-            (_row, _column, r, c) => records[r % records.length][c % colCount] ?? "",
+            (_row, _column, r, c) => table.cell(r % rowCount, c % colCount),
         );
 
         // The selection moves to what was pasted whether or not any value differed — the user
@@ -473,7 +537,7 @@ export class CopyPasteModel<R> {
     }
 
     /**
-     * Chrome takes no value, by the rule `copyColumns` leaves it out with — so what was copied
+     * Chrome takes no value, by the rule `readSelection` leaves it out with — so what was copied
      * lands on the columns it came from.
      */
     private withoutChrome({ rows, columns }: CellBlock<R>): CellBlock<R> {

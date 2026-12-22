@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
     columnsEqual,
-    defaultValidate,
     filterRows,
-    formatDisplayValue,
     gatherByGroup,
     sortAsList,
     sortEquals,
@@ -104,70 +102,6 @@ describe("sortAsList / sortEquals", () => {
             ),
         ).toBe(false);
         expect(sortEquals(undefined, [])).toBe(true);
-    });
-});
-
-describe("defaultValidate against options", () => {
-    const row = {};
-
-    it("rejects a value outside an options array", () => {
-        const col = { key: "status", options: ["open", "closed"] };
-        expect(defaultValidate(col, row, "open")).toBe("open");
-        expect(defaultValidate(col, row, "nonsense")).toBeUndefined();
-    });
-
-    it("accepts it when the column is freeText — the options are only suggestions", () => {
-        const col = { key: "status", options: ["open", "closed"], freeText: true };
-        expect(defaultValidate(col, row, "nonsense")).toBe("nonsense");
-        expect(defaultValidate(col, row, "open")).toBe("open");
-    });
-
-    it("never rejects against function options, which cannot be resolved here", () => {
-        const col = { key: "status", options: () => ["open"] };
-        expect(defaultValidate(col, row, "nonsense")).toBe("nonsense");
-    });
-
-    it("lets an empty value through, which is how a cell is cleared", () => {
-        const col = { key: "status", options: ["open"] };
-        expect(defaultValidate(col, row, "")).toBe("");
-    });
-});
-
-describe("defaultValidate in a number column", () => {
-    const col = { key: "score", dataType: "number" as const };
-
-    it.each([
-        ["12.5", 12.5],
-        ["12a", 0],
-        ["1,234", 0],
-        ["N/A", 0],
-        ["", 0],
-    ])("reads %j as %j", (text, value) => {
-        expect(defaultValidate(col, {}, text)).toBe(value);
-    });
-
-    it("clears the cell for the Delete key, which passes undefined", () => {
-        expect(defaultValidate(col, {}, undefined)).toBeNull();
-    });
-});
-
-describe("formatDisplayValue as text", () => {
-    it("shows zero, and nothing for a value that is not there", () => {
-        expect(formatDisplayValue(0)).toBe("0");
-        expect(formatDisplayValue(false)).toBe("false");
-        expect(formatDisplayValue("")).toBe("");
-        expect(formatDisplayValue(null)).toBe("");
-        expect(formatDisplayValue(undefined)).toBe("");
-    });
-
-    it("tells the zero from the empty text in a filter list", () => {
-        const options = defaultFilterOptions(
-            [{ n: 0 }, { n: "" }, { n: 5 }],
-            [{ key: "n" }],
-            [],
-            "n",
-        );
-        expect(new Set(options.map((o) => o.label))).toEqual(new Set(["0", "", "5"]));
     });
 });
 

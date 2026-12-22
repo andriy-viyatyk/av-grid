@@ -17,9 +17,10 @@
  * value, and a filter option's value is whatever was in the column — a `Date`, a boolean,
  * `null`. So the list is given the option's *position* as its value and this class maps back.
  * That also makes the two identity questions separate ones: the list compares positions, and
- * carrying a selection across a re-fetch compares `optionKey`, where a `Date` is its instant.
+ * carrying a selection across a re-fetch compares `valueKey`, where a `Date` is its instant.
  */
 
+import { valueKey, valueLabel } from "../cellValue";
 import type { AVGridModel } from "../model/AVGridModel";
 import type { DisplayOption, Filter } from "../types";
 import { VirtualList, type VirtualListItem } from "./VirtualList";
@@ -56,19 +57,8 @@ const ROW_HEIGHT = 24;
 const MIN_HEIGHT = 180;
 const MAX_HEIGHT = 380;
 
-/**
- * An option's identity across a re-fetch. Dates by instant, everything else by type and text —
- * `1` and `"1"` are different options and must not collapse into one.
- */
-function optionKey(value: any): string {
-    if (value instanceof Date) return `date:${value.getTime()}`;
-    if (value === null) return "null";
-    if (value === undefined) return "undefined";
-    return `${typeof value}:${String(value)}`;
-}
-
 function displayLabel(option: DisplayOption): string {
-    const label = option.label ?? String(option.value ?? "");
+    const label = option.label ?? valueLabel(option.value);
     return label.length ? label : EMPTY_LABEL;
 }
 
@@ -185,13 +175,13 @@ export class OptionsFilterContent<R> {
             (Array.isArray(this.options.filter.value)
                 ? (this.options.filter.value as DisplayOption[])
                 : []
-            ).map((o) => optionKey(o?.value)),
+            ).map((o) => valueKey(o?.value)),
         );
 
         const top: DisplayOption[] = [];
         const rest: DisplayOption[] = [];
         for (const option of options) {
-            (applied.has(optionKey(option?.value)) ? top : rest).push(option);
+            (applied.has(valueKey(option?.value)) ? top : rest).push(option);
         }
         this.offered = [...top, ...rest];
 
@@ -204,10 +194,10 @@ export class OptionsFilterContent<R> {
 
         // A selection made before the options changed is carried over by value, so typing in
         // the search box never silently unticks what is no longer on screen.
-        const byKey = new Map(this.offered.map((o, i) => [optionKey(o?.value), i]));
+        const byKey = new Map(this.offered.map((o, i) => [valueKey(o?.value), i]));
         const indices: number[] = [];
         for (const option of this.selected) {
-            const index = byKey.get(optionKey(option?.value));
+            const index = byKey.get(valueKey(option?.value));
             if (index !== undefined) indices.push(index);
         }
         this.list.setSelected(indices);
@@ -236,8 +226,8 @@ export class OptionsFilterContent<R> {
         // Only the options currently offered can have been ticked or unticked, so a selection
         // held over from a previous search survives — the same rule `VirtualList` applies to
         // select-all one level down.
-        const offeredKeys = new Set(this.offered.map((o) => optionKey(o?.value)));
-        const kept = this.selected.filter((o) => !offeredKeys.has(optionKey(o?.value)));
+        const offeredKeys = new Set(this.offered.map((o) => valueKey(o?.value)));
+        const kept = this.selected.filter((o) => !offeredKeys.has(valueKey(o?.value)));
         const picked = this.list
             .getSelected()
             .map((index) => this.offered[index as number])
@@ -268,10 +258,10 @@ export class OptionsFilterContent<R> {
     };
 
     private apply(): void {
-        const seen = new Set<string>();
+        const seen = new Set<unknown>();
         const value: DisplayOption[] = [];
         for (const option of this.selected) {
-            const key = optionKey(option?.value);
+            const key = valueKey(option?.value);
             if (seen.has(key)) continue;
             seen.add(key);
             value.push(option);

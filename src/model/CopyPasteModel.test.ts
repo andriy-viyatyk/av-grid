@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AVGrid } from "../AVGrid";
 import type { AVGridOptions } from "../options";
 import type { RerenderInfo } from "av-render-grid";
+import { GRID_CLIPBOARD_TYPE } from "../clipboardTable";
+import type { Column } from "../types";
 
 /**
  * Clipboard copy, cut and paste.
@@ -83,9 +85,11 @@ function grid(count = 10, extra: Partial<AVGridOptions<Row>> = {}): AVGrid<Row> 
 function clipboardEvent(
     type: "copy" | "cut" | "paste",
     text?: string,
+    values?: string,
 ): ClipboardEvent & { written: Map<string, string> } {
     const written = new Map<string, string>();
     if (text !== undefined) written.set("text/plain", text);
+    if (values !== undefined) written.set(GRID_CLIPBOARD_TYPE, values);
 
     const e = new Event(type, { bubbles: true, cancelable: true });
     Object.defineProperties(e, {
@@ -350,11 +354,9 @@ describe("what a cell copies, in order", () => {
     it("5. the raw property, when nothing is set", () => {
         const g = dateGrid({});
         g.selectRange(0, 0, 1, 0);
-        // The raw `Date` reaches the CSV writer as a `Date`, which serializes it as ISO —
-        // unlike `displayFormat: "date"` above, which localizes it first.
-        expect(g.getSelectionText()).toBe(
-            "2026-01-01T00:00:00.000Z\n2026-01-02T00:00:00.000Z\n",
-        );
+        // As the cells read, which is also how a spreadsheet of the same user reads a date.
+        const shown = g.getRows().map((r) => (r as any).note.toLocaleString());
+        expect(g.getSelectionText()).toBe(`${shown.join("\n")}\n`);
     });
 
     it("hands copyValue the same CellContext a renderer gets", () => {
@@ -750,5 +752,405 @@ describe("the round trip", () => {
             ["Row 2", 20, "note 2"],
             ["Row 3", 30, "note 3"],
         ]);
+    });
+});
+
+describe("one form for a value, however many cells are copied", () => {
+    const day = new Date(2026, 0, 2, 3, 4, 5);
+    const odd = [{ v: day }, { v: { a: 1 } }, { v: [1, 2] }, { v: NaN }, { v: true }, { v: null }];
+    const texts = [day.toLocaleString(), '{"a":1}', "[1,2]", "NaN", "true", ""];
+
+    function oddGrid(): AVGrid<any> {
+        return grid(0, { rows: odd as any, columns: [{ key: "v" } as any], getRowKey: undefined });
+    }
+
+    it("is the same for one cell, for a range and in the HTML table", () => {
+        const g = oddGrid();
+        texts.forEach((text, i) => {
+            g.focusCell(i, 0);
+            expect(g.getSelectionText()).toBe(text);
+        });
+        g.selectRange(0, 0, 2, 0);
+        const quoted = texts.map((t) => (t.includes('"') ? `"${t.replace(/"/g, '""')}"` : t));
+        expect(g.getSelectionText()).toBe(`${quoted.slice(0, 3).join("\n")}\n`);
+        const cells = document.createElement("div");
+        cells.innerHTML = g.model.models.copyPaste.selectionHtml();
+        expect([...cells.querySelectorAll("tbody td")].map((td) => td.textContent)).toEqual(
+            texts.slice(0, 3),
+        );
+    });
+
+    it("does not let markup in a rendered cell load anything", () => {
+        const g = grid(1, {
+            columns: [{ key: "name", name: "Name", render: () => `<img src="x.png"><b>text</b>` }],
+        });
+        const created = vi.spyOn(document, "createElement");
+        g.focusCell(0, 0);
+        expect(g.getSelectionText()).toBe("text");
+        // Parsed in an inert template, not in an element of this document.
+        expect(created.mock.calls.map(([tag]) => tag)).toEqual(["template"]);
+        created.mockRestore();
+    });
+});
+
+/**
+ * What the grid copied comes back as it was. The text loses it — a missing number is an empty text,
+ * a date is a local spelling — so these go through the clipboard, not through `pasteText`.
+ */
+describe("copy and paste between grids", () => {
+    const day = new Date(2026, 0, 2, 3, 4, 5);
+
+    interface Mixed {
+        id: string;
+        amount: any;
+        budget: any;
+        due: any;
+        until: any;
+        note: any;
+        info: any;
+        name: any;
+        done: any;
+    }
+    const first = (): Mixed => ({
+        id: "first",
+        amount: null,
+        budget: 0.125,
+        due: day,
+        until: null,
+        note: "a\nb",
+        info: { tags: ["x"], at: day },
+        name: "Ann",
+        done: null,
+    });
+    const second = (): Mixed => ({
+        id: "second",
+        amount: 7,
+        budget: 5,
+        due: new Date(0),
+        until: new Date(0),
+        note: "old",
+        info: "old",
+        name: "Bob",
+        done: true,
+    });
+    const third = (): Mixed => ({ ...second(), id: "third" });
+
+    const COLUMNS: Column<Mixed>[] = [
+        { key: "amount", dataType: "number" },
+        { key: "budget", dataType: "number", formatValue: (_c, r) => `${r.budget * 100} %` },
+        { key: "due", displayFormat: "date" },
+        { key: "until", displayFormat: "date" },
+        { key: "note" },
+        { key: "info" },
+        { key: "name", dataType: "string" },
+        { key: "done", dataType: "boolean" },
+        { key: "id", readonly: true },
+    ];
+    const col = (key: string) => COLUMNS.findIndex((c) => c.key === key);
+
+    function mixed(columns = COLUMNS, extra: Record<string, any> = {}): AVGrid<Mixed> {
+        return grid(0, {
+            rows: [first(), second(), third()] as any,
+            columns: columns as any,
+            getRowKey: (r: any) => r.id,
+            ...extra,
+        }) as any;
+    }
+
+    /** ctrl+C on the selection, and ctrl+V on another cell, of this grid or of another one. */
+    function copy(g: AVGrid<any>) {
+        const e = clipboardEvent("copy");
+        g.element.dispatchEvent(e);
+        expect(e.defaultPrevented).toBe(true);
+        return e.written;
+    }
+    function paste(g: AVGrid<any>, from: Map<string, string>, text = from.get("text/plain")) {
+        const e = clipboardEvent("paste", text, from.get(GRID_CLIPBOARD_TYPE));
+        g.element.dispatchEvent(e);
+        return e;
+    }
+    function copyCell(g: AVGrid<any>, row: number, from: string, to = from, toRow = 1): void {
+        g.focusCell(row, col(from));
+        const clipboard = copy(g);
+        g.focusCell(toRow, col(to));
+        paste(g, clipboard);
+    }
+
+    it("brings a whole row back exactly", () => {
+        const onInvalidEdit = vi.fn();
+        const g = mixed(COLUMNS, { onInvalidEdit });
+        g.selectRange(0, 0, 0, COLUMNS.length - 1);
+        const clipboard = copy(g);
+        g.focusCell(1, 0);
+        paste(g, clipboard);
+
+        expect(g.getRows()[1]).toEqual({ ...first(), id: "second" });
+        // The copied object, not a second reference to the one in the first row.
+        expect(g.getRows()[1].info).not.toBe(g.getRows()[0].info);
+        expect(g.getRows()[1].due).not.toBe(g.getRows()[0].due);
+        expect(onInvalidEdit).not.toHaveBeenCalled();
+    });
+
+    it("keeps an empty number cell empty, where the same text from elsewhere writes 0", () => {
+        const g = mixed();
+        copyCell(g, 0, "amount");
+        expect(g.getRows()[1].amount).toBeNull();
+
+        g.focusCell(2, col("amount"));
+        paste(g, new Map(), "\n");
+        expect(g.getRows()[2].amount).toBe(0);
+    });
+
+    it("pastes one cell with a line break or a quote into one cell", () => {
+        const g = mixed();
+        copyCell(g, 0, "note");
+        expect(g.getRows().map((r) => r.note)).toEqual(["a\nb", "a\nb", "old"]);
+
+        g.getRows()[0].note = '"quoted"';
+        copyCell(g, 0, "note", "name");
+        expect(g.getRows()[1].name).toBe('"quoted"');
+    });
+
+    it("pastes the text of a value that cannot be carried", () => {
+        class Money {
+            constructor(readonly cents: number) {}
+        }
+        const g = mixed();
+        g.getRows()[0].info = new Money(5);
+        copyCell(g, 0, "info");
+        expect(g.getRows()[1].info).toBe('{"cents":5}');
+    });
+
+    it("gives every pasted cell an object of its own", () => {
+        const g = mixed();
+        g.focusCell(0, col("info"));
+        const clipboard = copy(g);
+        g.selectRange(1, col("info"), 2, col("info"));
+        paste(g, clipboard);
+        const [source, a, b] = g.getRows();
+        expect(a.info).toEqual(source.info);
+        expect(a.info).not.toBe(b.info);
+    });
+
+    it("changes nothing, and reports nothing, when it is pasted onto itself", () => {
+        const onEdit = vi.fn();
+        const g = mixed(COLUMNS, { onEdit });
+        g.selectRange(0, 0, 2, COLUMNS.length - 1);
+        const e = paste(g, copy(g));
+        expect(onEdit).not.toHaveBeenCalled();
+        expect(g.getRows()).toEqual([first(), second(), third()]);
+        // Still the grid's paste: the page must not take it for its own.
+        expect(e.defaultPrevented).toBe(true);
+    });
+
+    describe("into another column", () => {
+        it.each([
+            ["a formatted number", "budget", "amount", 0.125],
+            ["an empty number", "amount", "budget", null],
+            ["a date", "due", "until", day],
+            ["a date, as text", "due", "name", day.toLocaleDateString()],
+            ["an empty cell", "amount", "note", null],
+            ["an object, as text", "info", "name", JSON.stringify({ tags: ["x"], at: day })],
+            ["a formatted number, as text", "budget", "note", "12.5 %"],
+            ["text into a number", "name", "amount", 0],
+            ["an empty checkbox", "done", "done", null],
+            ["a date into a number, which its text is not", "due", "amount", 0],
+        ])("brings %s", (_what, from, to, expected) => {
+            const g = mixed();
+            copyCell(g, 0, from, to);
+            expect((g.getRows()[1] as any)[to]).toEqual(expected);
+        });
+
+        it("reads what a computed column shows, because its row holds nothing", () => {
+            const columns = [
+                { key: "total", formatValue: () => "120" },
+                ...COLUMNS,
+            ] as Column<Mixed>[];
+            const g = mixed(columns);
+            g.focusCell(0, 0);
+            const clipboard = copy(g);
+            g.focusCell(1, 1 + col("amount"));
+            paste(g, clipboard);
+            g.focusCell(1, 1 + col("note"));
+            paste(g, clipboard);
+            expect(g.getRows()[1]).toMatchObject({ amount: 120, note: "120" });
+        });
+
+        it("keeps a cell that holds a number a number", () => {
+            const g = mixed([...COLUMNS]);
+            g.getRows()[0].name = "12";
+            g.getRows()[1].note = 5;
+            copyCell(g, 0, "name", "note");
+            expect(g.getRows()[1].note).toBe(12);
+        });
+    });
+
+    it("never writes into a readonly column", () => {
+        const g = mixed();
+        copyCell(g, 0, "name", "id");
+        expect(g.getRows()[1].id).toBe("second");
+    });
+
+    it("gives a validate the text, as every paste does", () => {
+        const validate = vi.fn((_c: any, _r: any, value: any) => (value === "" ? null : Number(value)));
+        const g = mixed(COLUMNS.map((c) => (c.key === "amount" ? { ...c, validate } : c)));
+        copyCell(g, 0, "amount");
+        copyCell(g, 1, "budget", "amount", 2);
+        expect(validate.mock.calls.map((call) => call[2])).toEqual(["", "500 %"]);
+        expect(g.getRows()[1].amount).toBeNull();
+    });
+
+    it("holds a value to the options of the column", () => {
+        const onInvalidEdit = vi.fn();
+        const columns = COLUMNS.map((c) => (c.key === "note" ? { ...c, options: [5, 6] } : c));
+        const g = mixed(columns, { onInvalidEdit });
+        g.getRows()[1].note = 6;
+        g.getRows()[0].amount = 5;
+        copyCell(g, 0, "amount", "note");
+        expect(g.getRows()[1].note).toBe(5);
+
+        copyCell(g, 1, "amount", "note");
+        expect(g.getRows()[1].note).toBe(5);
+        expect(onInvalidEdit).toHaveBeenCalledTimes(1);
+        expect(onInvalidEdit.mock.calls[0][0]).toMatchObject({ value: "7", reason: "invalid" });
+    });
+
+    it("clears nothing from a cell that is empty, on a cut", () => {
+        const onEdit = vi.fn();
+        const g = mixed(COLUMNS, { onEdit });
+        g.focusCell(0, col("until"));
+        const e = clipboardEvent("cut");
+        g.element.dispatchEvent(e);
+        expect(e.written.get("text/plain")).toBe("\n");
+        expect(onEdit).not.toHaveBeenCalled();
+    });
+
+    describe("only while the clipboard still holds that copy", () => {
+        it("reads the text when it is another one", () => {
+            const g = mixed();
+            g.focusCell(0, col("amount"));
+            const clipboard = copy(g);
+            g.focusCell(1, col("amount"));
+            // A `copy` listener of the page put its own text beside the grid's values.
+            paste(g, clipboard, "33");
+            expect(g.getRows()[1].amount).toBe(33);
+        });
+
+        it.each(["not json", "{}", '{"version":2}', "null", '{"version":1,"text":"1:84696446"}'])(
+            "reads the text when the values are %j",
+            (values) => {
+                const g = mixed();
+                g.focusCell(1, col("amount"));
+                g.element.dispatchEvent(clipboardEvent("paste", "8", values));
+                expect(g.getRows()[1].amount).toBe(8);
+            },
+        );
+
+        it("does not mind the line endings of the system", () => {
+            const g = mixed();
+            g.selectRange(0, col("note"), 1, col("note"));
+            const clipboard = copy(g);
+            const text = clipboard.get("text/plain")!.replace(/\n/g, "\r\n");
+            g.focusCell(1, col("note"));
+            paste(g, clipboard, text);
+            expect(g.getRows().map((r) => r.note)).toEqual(["a\nb", "a\nb", "old"]);
+        });
+
+        it("has no values for a copy with headers", () => {
+            const g = mixed();
+            g.selectRange(0, 0, 1, 1);
+            const e = clipboardEvent("copy");
+            g.model.models.copyPaste.writeToEvent(e, "copyWithHeaders");
+            expect([...e.written.keys()]).toEqual(["text/plain"]);
+        });
+    });
+
+    describe("through the async clipboard, which takes only text", () => {
+        let system = "";
+        const stub = () => {
+            system = "";
+            vi.stubGlobal("navigator", {
+                clipboard: {
+                    writeText: async (text: string) => void (system = text),
+                    readText: async () => system,
+                },
+            });
+        };
+        afterEach(() => vi.unstubAllGlobals());
+
+        it("remembers the values, for paste() and for ctrl+V", async () => {
+            stub();
+            const g = mixed();
+            g.selectRange(0, col("amount"), 0, col("note"));
+            expect(await g.copySelection()).toBe(true);
+
+            g.focusCell(1, col("amount"));
+            expect(await g.paste()).toBe(true);
+            expect(g.getRows()[1]).toEqual({
+                ...second(),
+                amount: null,
+                budget: 0.125,
+                due: day,
+                until: null,
+                note: "a\nb",
+            });
+
+            g.focusCell(2, col("amount"));
+            g.element.dispatchEvent(clipboardEvent("paste", system));
+            expect(g.getRows()[2].amount).toBeNull();
+        });
+
+        it("forgets them when something else has been copied since", async () => {
+            stub();
+            const g = mixed();
+            g.focusCell(0, col("budget"));
+            await g.copySelection();
+            system = "44";
+            g.focusCell(1, col("budget"));
+            await g.paste();
+            expect(g.getRows()[1].budget).toBe(44);
+        });
+
+        it("remembers nothing when the copy did not succeed", async () => {
+            stub();
+            const g = mixed();
+            g.focusCell(1, col("budget"));
+            (navigator.clipboard as any).writeText = async () => {
+                throw new Error("denied");
+            };
+            document.execCommand = () => false;
+            expect(await g.copySelection()).toBe(false);
+            system = "500 %";
+            g.focusCell(0, col("budget"));
+            await g.paste();
+            expect(g.getRows()[0].budget).toBe(0);
+        });
+
+        it("forgets them when a later copy carries its own, or has none", async () => {
+            stub();
+            const g = mixed();
+            for (const later of [
+                async () => void copy(g),
+                async () => void (await g.copySelection("copyAsJson")),
+            ]) {
+                g.focusCell(1, col("budget"));
+                await g.copySelection();
+                await later();
+                g.focusCell(0, col("budget"));
+                g.element.dispatchEvent(clipboardEvent("paste", "500 %"));
+                expect(g.getRows()[0].budget).toBe(0);
+            }
+        });
+
+        it("replaces what was on the clipboard when the copied cell is blank", async () => {
+            stub();
+            system = "a password";
+            const g = mixed();
+            g.focusCell(0, col("until"));
+            expect(await g.copySelection()).toBe(true);
+            g.focusCell(1, col("until"));
+            await g.paste();
+            expect(g.getRows()[1].until).toBeNull();
+        });
     });
 });

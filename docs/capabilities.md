@@ -475,6 +475,13 @@ costs an `innerHTML` write and a `textContent` read per cell.
 There is no `pasteValue`: `validate` already coerces an incoming value on typing, pasting and
 range-delete alike.
 
+### A copy between grids keeps the values
+
+A copy carries the values beside the text, so an empty number stays empty, a date stays a date and a
+cell with a line break stays one cell. [The table in `api.md`](api.md#what-a-copy-carries) says when a
+column takes the value and when the text. In headless Edge, 100,000 rows of three columns copy in
+about 250 ms and paste in about 250 ms; with the text alone it was 115 ms and 90 ms.
+
 ### `Column.sortValue` — sorting by something other than the value
 
 `sortValue: (row) => any` is a projection — `sortValue: (row) => RANK[row.status]` is a status
@@ -498,6 +505,9 @@ test, a filter's option list, copy and paste, each with the order it tries. Writ
 the code rather than recalling it found **two documented claims that were false** — `formatValue`
 was said to feed sorting, and `dataType` to govern the comparator; neither does, because
 `defaultCompare` compares `row[key]` by its *runtime* type.
+
+What a value reads as, becomes when typed, sorts as and equals is one module, `src/cellValue.ts`, and
+its test is the table of cases: `0`, `NaN`, `null`, dates, date strings, objects and the rest.
 
 One real asymmetry stays: **copy prefers `formatValue` over `render` while the screen prefers
 `render`**, because a `formatValue` is already the plain text a spreadsheet wants. A column that

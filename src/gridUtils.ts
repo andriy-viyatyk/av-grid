@@ -1,108 +1,23 @@
 /**
- * Value formatting, comparison and row filtering.
+ * Row filtering, the search words, and the small questions asked about columns and sorts.
  *
- * Ported from `AVGrid/avGridUtils.ts`. The logic is unchanged; the spellings are not —
- * `formatDispayValue` → `formatDisplayValue`, `tabDelimeter` → `tabDelimiter`.
+ * Ported from `AVGrid/avGridUtils.ts`. What a single value reads as, sorts as and equals is in
+ * `cellValue.ts`.
  *
  * `filterRows` is ported in full even though the filter *models* arrive in task 15: the
  * search-string half is useful now, and having the shape settled means task 15 wires filters
  * in rather than rewriting this.
  */
 
-import { isNullOrUndefined, memorize } from "./core/utils";
 import { recordsToCsv } from "./core/csv";
+import { columnDisplayValue, formatDisplayValue, valueTest } from "./cellValue";
 import type {
     Column,
-    DisplayFormat,
     Filter,
-    OptionsFilter,
-    RowCompare,
     SortColumn,
     TextFilterOp,
     TextFilterValue,
 } from "./types";
-
-/**
- * A comparator for one property, memorized by key so a re-sort reuses the same function
- * identity — which matters because `AVGridData.rowCompare` change detection is by identity.
- */
-export const defaultCompare = memorize(
-    (propertyKey?: string) =>
-        (left: any, right: any): number => {
-            const leftV = propertyKey ? left[propertyKey] : left;
-            const rightV = propertyKey ? right[propertyKey] : right;
-
-            if (isNullOrUndefined(leftV) !== isNullOrUndefined(rightV)) {
-                return isNullOrUndefined(leftV) ? -1 : 1;
-            }
-
-            if (typeof leftV === "number" && typeof rightV === "number") {
-                return leftV - rightV;
-            }
-
-            if (typeof leftV === "string" && typeof rightV === "string") {
-                return leftV.localeCompare(rightV);
-            }
-
-            if (leftV instanceof Date && rightV instanceof Date) {
-                return leftV.getTime() - rightV.getTime();
-            }
-
-            if (typeof leftV === "boolean" && typeof rightV === "boolean") {
-                if (leftV === rightV) return 0;
-                return leftV ? 1 : -1;
-            }
-
-            return 0;
-        },
-) as (propertyKey?: string) => RowCompare;
-
-export function formatDisplayValue(
-    value: any,
-    format: DisplayFormat = "text",
-): string {
-    if (isNullOrUndefined(value)) {
-        return "";
-    }
-
-    switch (format) {
-        case "text":
-            if (value instanceof Date) {
-                return value.toLocaleString();
-            }
-            return String(value);
-        case "date":
-        case "dateTime": {
-            if (value instanceof Date) {
-                return format === "date"
-                    ? value.toLocaleDateString()
-                    : value.toLocaleString();
-            }
-            if (typeof value === "string") {
-                const dt = new Date(value);
-                if (Number.isNaN(dt.getTime())) return "";
-                return format === "date"
-                    ? dt.toLocaleDateString()
-                    : dt.toLocaleString();
-            }
-            break;
-        }
-        case "phone":
-            if (typeof value === "string") {
-                return value.length === 10
-                    ? `(${value.substring(0, 3)}) ${value.substring(
-                          3,
-                          6,
-                      )}-${value.substring(6)}`
-                    : value;
-            }
-            break;
-        default:
-            break;
-    }
-
-    return "";
-}
 
 /**
  * A filter paired with the column it names, resolved once for the whole pass rather than
@@ -119,6 +34,8 @@ interface ResolvedFilter<R> {
     needle?: string;
     /** A `"text"` filter's operator, read once per pass beside the needle. */
     op?: TextFilterOp;
+    /** Is this value one that an options filter keeps? Absent when nothing is selected. */
+    selected?: (value: unknown) => boolean;
 }
 
 function filterValue<R>(row: R, resolved: ResolvedFilter<R>): any {
@@ -131,6 +48,13 @@ function filterValue<R>(row: R, resolved: ResolvedFilter<R>): any {
         : row[filter.columnKey as keyof R];
 }
 
+/** What the cell reads as, which is what a `"text"` filter and the search look at. */
+function shownText<R>(row: R, { filter, column }: ResolvedFilter<R>): string {
+    return formatDisplayValue(
+        column ? columnDisplayValue(column, row) : (row as any)?.[filter.columnKey],
+    );
+}
+
 /** The option values and row matching share this projection for multi-valued columns. */
 export function optionFilterValues<R>(row: R, column: Column<R> | undefined, key: string): readonly unknown[] {
     if (column?.filterValues) {
@@ -141,26 +65,27 @@ export function optionFilterValues<R>(row: R, column: Column<R> | undefined, key
 }
 
 /**
- * Does one selected option match a row's value?
+ * The value one entry of an options filter selects.
  *
- * `option` is normally a `DisplayOption`, but `filterRows` is public and a hand-written call
- * may pass bare values, so both shapes are read. Dates compare by instant: two `Date` objects
- * for the same moment are never `===`, and a filter restored from storage is always a
- * different object from the one in the row.
+ * An entry is normally a `DisplayOption`, but `filterRows` and `setFilters` are public and a
+ * hand-written call may pass bare values. An option that says what it is called and has no `value`
+ * is the option `(undefined)` after a trip through JSON, which drops such a property.
  */
-function optionMatches(option: any, rowValue: any): boolean {
-    const value =
+export function optionValue(option: any): unknown {
+    if (option === null || typeof option !== "object" || option instanceof Date) return option;
+    if ("value" in option) return option.value;
+    return isValuelessOption(option) ? undefined : option;
+}
+
+const OPTION_FIELDS = new Set(["label", "italic", "count"]);
+
+export function isValuelessOption(option: any): boolean {
+    return (
         option !== null &&
         typeof option === "object" &&
-        !(option instanceof Date) &&
-        "value" in option
-            ? option.value
-            : option;
-
-    if (rowValue instanceof Date && value instanceof Date) {
-        return value.getTime() === rowValue.getTime();
-    }
-    return value === rowValue;
+        typeof option.label === "string" &&
+        Object.keys(option).every((field) => OPTION_FIELDS.has(field))
+    );
 }
 
 function filtersMatch<R>(row: R, filters?: ResolvedFilter<R>[]): boolean {
@@ -194,20 +119,14 @@ function filtersMatch<R>(row: R, filters?: ResolvedFilter<R>[]): boolean {
 
             switch (filter.type ?? "options") {
                 case "options": {
-                    const rowValue = filterValue(row, resolved);
-                    const optFilter = filter as OptionsFilter;
                     // An empty selection filters nothing — the model removes such a filter
                     // rather than showing an empty grid, and this is the same rule one level
                     // down, for anyone calling `filterRows` directly.
-                    if (optFilter.value?.length) {
-                        const matches = resolved.column?.filterValues
-                            ? optionFilterValues(row, resolved.column, filter.columnKey).some((value) =>
-                                  optFilter.value!.some((o) => optionMatches(o, value)),
-                              )
-                            : optFilter.value.some((o) => optionMatches(o, rowValue));
-                        if (!matches) {
-                            match = false;
-                        }
+                    const selected = resolved.selected;
+                    if (selected) {
+                        match = column?.filterValues
+                            ? optionFilterValues(row, column, filter.columnKey).some(selected)
+                            : selected(filterValue(row, resolved));
                     }
                     break;
                 }
@@ -224,25 +143,11 @@ function filtersMatch<R>(row: R, filters?: ResolvedFilter<R>[]): boolean {
                     const op = resolved.op;
                     const needle = resolved.needle;
                     if (op === "blank" || op === "notBlank") {
-                        const value = column
-                            ? columnDisplayValue(column, row)
-                            : (row as any)?.[filter.columnKey];
-                        const empty =
-                            value === undefined ||
-                            value === null ||
-                            String(value).trim().length === 0;
+                        const empty = shownText(row, resolved).trim().length === 0;
                         match = op === "blank" ? empty : !empty;
                     } else if (needle !== undefined) {
-                        const value = column
-                            ? columnDisplayValue(column, row)
-                            : (row as any)?.[filter.columnKey];
-                        const hay =
-                            value === undefined || value === null
-                                ? undefined
-                                : String(value).toLowerCase();
-                        if (hay === undefined) {
-                            match = false;
-                        } else if (op === "equals") {
+                        const hay = shownText(row, resolved).toLowerCase();
+                        if (op === "equals") {
                             match = hay === needle;
                         } else if (op === "startsWith") {
                             match = hay.startsWith(needle);
@@ -268,14 +173,14 @@ function searchStringMatch<R>(
 ): boolean {
     if (searchLower) {
         return columns.some((c) => {
-            // `columnDisplayValue`, not the raw property: a computed column — one with a
+            // The text on screen, not the raw property: a computed column — one with a
             // `formatValue` and no row property behind it — is on screen, so a search that
             // could not match it was a search the user could see failing. Deferred from task
             // 13 to here because it puts a host callback inside the row loop; measured on the
             // board rather than assumed, and it only runs while a search is active.
-            const value = columnDisplayValue(c, row)?.toString().toLowerCase();
+            const value = formatDisplayValue(columnDisplayValue(c, row));
 
-            return Boolean(value) && value.indexOf(searchLower) >= 0;
+            return value !== "" && value.toLowerCase().includes(searchLower);
         });
     }
     return true;
@@ -349,6 +254,10 @@ export function filterRows<R>(
                   column,
                   op,
                   needle: text ? text.toLowerCase() : undefined,
+                  selected:
+                      !column?.filter && Array.isArray(filter.value) && filter.value.length
+                          ? valueTest(filter.value.map(optionValue))
+                          : undefined,
               };
           })
         : undefined;
@@ -360,19 +269,6 @@ export function filterRows<R>(
             searchLower.every((s) => searchStringMatch(r, columns, s));
         return sMatch && (!resolved?.length || filtersMatch(r, resolved));
     });
-}
-
-/** `"false"` / `"no"` read as false, so a CSV-ish string column can drive a boolean cell. */
-export function falseString(v: any): boolean {
-    return Boolean(
-        v &&
-            typeof v === "string" &&
-            (v.toLowerCase() === "false" || v.toLowerCase() === "no"),
-    );
-}
-
-export function gridBoolean(v: any): boolean {
-    return Boolean(v && !falseString(v));
 }
 
 /**
@@ -501,15 +397,6 @@ export function trailingPinnedRight(
     return count;
 }
 
-/** The value a cell shows: the column's own formatter, then `displayFormat`, then raw. */
-export function columnDisplayValue<R>(column: Column<R>, row: R): any {
-    if (column.formatValue) return column.formatValue(column, row);
-
-    return column.displayFormat
-        ? formatDisplayValue(row[column.key as keyof R], column.displayFormat)
-        : row[column.key as keyof R];
-}
-
 export function rowsToCsvText<R>(
     rows?: readonly R[],
     columns?: Column<R>[],
@@ -535,35 +422,4 @@ export function rowsToCsvText<R>(
         headerNames: names,
         delimiter: tabDelimiter === true ? "\t" : (tabDelimiter as string),
     });
-}
-
-/**
- * Coerce an edited value to the column's `dataType`. Used when no `validate` is supplied.
- *
- * A number column always gets a number from text: `0` when the text is not one, and `0` when it is
- * empty. `undefined` is not text — it is what the Delete key passes — and clears the cell.
- */
-export function defaultValidate<R>(col: Column<R>, _row: R, val: any): any {
-    switch (col.dataType) {
-        case "boolean":
-            return typeof val === "string" &&
-                (val.toLowerCase() === "false" ||
-                    val.toLowerCase() === "no" ||
-                    val.toLowerCase() === "0")
-                ? false
-                : Boolean(val);
-        case "number": {
-            if (val === undefined) return null;
-            const n = Number(val);
-            return isNaN(n) ? 0 : n;
-        }
-        default:
-            // `freeText` turns the options into suggestions, so a value outside them is not a
-            // rejection. Function and async options are never checked here: they cannot be
-            // resolved synchronously, so a paste into such a column is always accepted.
-            if (val && Array.isArray(col.options) && !col.freeText) {
-                return col.options.find((o) => o === val) ? val : undefined;
-            }
-            return val;
-    }
 }

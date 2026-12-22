@@ -113,14 +113,12 @@ export { createButton, createIconButton } from "./view/Button";
 export {
     defaultCompare,
     formatDisplayValue,
-    filterRows,
     columnDisplayValue,
-    rowsToCsvText,
     defaultValidate,
     gridBoolean,
     falseString,
-    searchWords,
-} from "./gridUtils";
+} from "./cellValue";
+export { filterRows, rowsToCsvText, searchWords } from "./gridUtils";
 export { highlightText } from "./highlight";
 export { detectColumnWidth, detectColumnWidths } from "./column-width";
 export type { ColumnWidthOptions } from "./column-width";

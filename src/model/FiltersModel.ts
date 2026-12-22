@@ -17,7 +17,8 @@
  * passing `persistFilters` at all is the host's consent to write.
  */
 
-import { defaultCompare, filterRows, formatDisplayValue, optionFilterValues, searchWords } from "../gridUtils";
+import { compareValues, exactText, sameValue, valueKey, valueLabel } from "../cellValue";
+import { filterRows, optionFilterValues, optionValue, searchWords } from "../gridUtils";
 import { validateFilters } from "../validate";
 import type {
     AnyFilter,
@@ -90,7 +91,7 @@ function markDate(option: any): any {
     if (!(value instanceof Date)) return option;
     return isOption
         ? { ...option, valueType: "date" }
-        : { value, label: String(value), valueType: "date" };
+        : { value, label: valueLabel(value), valueType: "date" };
 }
 
 function unmarkDate(option: any): any {
@@ -279,15 +280,9 @@ export function writeStoredFilters<R>(
     }
 }
 
-/** Dates compare by instant — a filter that has been through storage is never `===`. */
+/** The same value under the same name: the chip shows the name, so a new one is a change. */
 function sameOption(a: any, b: any): boolean {
-    if (a === b) return true;
-    if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
-    if (a.label !== b.label) return false;
-    if (a.value instanceof Date && b.value instanceof Date) {
-        return a.value.getTime() === b.value.getTime();
-    }
-    return a.value === b.value;
+    return a === b || (a?.label === b?.label && sameValue(optionValue(a), optionValue(b)));
 }
 
 /**
@@ -319,24 +314,31 @@ export function defaultFilterOptions<R>(
         columns.find((c) => String(c.key) === columnKey);
     const others = filters.filter((f) => f.columnKey !== columnKey);
 
-    const distinct = new Map<any, number>();
+    // By `valueKey`, as the row filter matches: every row has its own `Date` object for the same
+    // date, and an option per object would be an option per row.
+    const distinct = new Map<unknown, { value: any; count: number; lastRow: number }>();
+    let n = 0;
     for (const row of filterRows(rows, columns, searchString, others, filterColumns)) {
+        n++;
         // The same rule the row filter matches by: a computed column has no row property, so
         // its distinct values are the ones it displays.
-        const rowValues = optionFilterValues(row, column, columnKey);
-        const counted = new Set<any>();
-        for (const value of rowValues) {
-            if (!distinct.has(value)) distinct.set(value, 0);
-            if (!counted.has(value)) distinct.set(value, distinct.get(value)! + 1);
-            counted.add(value);
+        for (const value of optionFilterValues(row, column, columnKey)) {
+            const key = valueKey(value);
+            const known = distinct.get(key);
+            if (!known) distinct.set(key, { value, count: 1, lastRow: n });
+            // A row that holds the value twice is still one row.
+            else if (known.lastRow !== n) {
+                known.count++;
+                known.lastRow = n;
+            }
         }
     }
 
-    const values = Array.from(distinct.keys());
-    values.sort(defaultCompare());
+    const found = Array.from(distinct.values());
+    found.sort((a, b) => compareValues(a.value, b.value));
 
-    const options = values.map<DisplayOption>((value) => ({
-        ...(withCounts ? { count: distinct.get(value) } : undefined),
+    const options = found.map<DisplayOption>(({ value, count }) => ({
+        ...(withCounts ? { count } : undefined),
         value,
         // Only when true. An option becomes the filter's value, which is what `getFilters()`
         // hands back and what persistence writes — `italic: false` on every one of them is
@@ -345,15 +347,11 @@ export function defaultFilterOptions<R>(
         // Named rather than blank: a row reading `(null)` is a value you can choose, an empty
         // row is a rendering bug. `(empty)` for the empty string is applied by the list body,
         // which is where the same rule has to hold for host-supplied options too.
-        label:
-            value === undefined
-                ? "(undefined)"
-                : value === null
-                  ? "(null)"
-                  : // The column's own formatting, so an option reads exactly as the cells it
-                    // will keep — a date option that said `Tue Jan 02 2024 00:00:00 GMT+…`
-                    // against cells reading `1/2/2024` is the same value twice over.
-                    formatDisplayValue(value, column?.displayFormat),
+        //
+        // The column's own formatting, so an option reads exactly as the cells it will keep — a
+        // date option that said `Tue Jan 02 2024 00:00:00 GMT+…` against cells reading `1/2/2024`
+        // is the same value twice over.
+        label: valueLabel(value, column?.displayFormat),
     }));
 
     const words = searchWords(search);
@@ -369,12 +367,13 @@ export function defaultFilterOptions<R>(
  *
  * A definition's `getValue` builds a fresh object every time, so `===` would report every
  * `setFilters` as a change — and a host echoing `onFiltersChange` straight back would then loop.
- * `JSON.stringify` is the comparison that matches how the value is persisted; anything it cannot
- * take (a cycle, a function) falls back to identity.
+ * A value with a class instance in it has no exact text and is compared by its JSON for that
+ * reason; what even JSON cannot take (a cycle) falls back to identity.
  */
 function sameCustomValue(a: any, b: any): boolean {
-    if (a === b) return true;
+    if (sameValue(a, b)) return true;
     if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+    if (exactText(a) !== undefined && exactText(b) !== undefined) return false;
     try {
         return JSON.stringify(a) === JSON.stringify(b);
     } catch {
@@ -382,13 +381,14 @@ function sameCustomValue(a: any, b: any): boolean {
     }
 }
 
-function sameFilter(a: Filter, b: Filter): boolean {
+/** `custom`: the column has its own `filter`, so an array is that filter's value, not options. */
+function sameFilter(a: Filter, b: Filter, custom: boolean): boolean {
     if (a === b) return true;
     if (!b || a.columnKey !== b.columnKey || a.type !== b.type) return false;
 
     const av = (a as AnyFilter).value;
     const bv = (b as AnyFilter).value;
-    if (!Array.isArray(av) || !Array.isArray(bv)) return sameCustomValue(av, bv);
+    if (custom || !Array.isArray(av) || !Array.isArray(bv)) return sameCustomValue(av, bv);
     return av.length === bv.length && av.every((o, i) => sameOption(o, bv[i]));
 }
 
@@ -568,7 +568,11 @@ export class FiltersModel<R> {
      * round-trip this guards against never produces the same objects.
      */
     private same = (a: readonly Filter[], b: readonly Filter[]): boolean =>
-        a.length === b.length && a.every((f, i) => sameFilter(f, b[i]));
+        a.length === b.length &&
+        a.every((f, i) => {
+            const column = this.columns.find((c) => String(c.key) === f.columnKey);
+            return sameFilter(f, b[i], column?.filter !== undefined);
+        });
 
     private filtersChanged = (): void => {
         writeStoredFilters(

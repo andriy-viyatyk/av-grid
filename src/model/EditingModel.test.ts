@@ -722,6 +722,46 @@ describe("pasting into an options column", () => {
     });
 });
 
+describe("values set into a cell that holds a number", () => {
+    const level = { key: "level", name: "Level", width: 80, options: [1, 2, 3] };
+
+    function levels(column: Record<string, any> = level, onInvalidEdit = vi.fn()) {
+        const g = grid(3, {
+            rows: rows(3).map((r) => ({ ...r, level: 2 })),
+            columns: [column as any],
+            onInvalidEdit,
+        });
+        const at = (value: unknown) => {
+            const written = g.setCellValue(0, 0, value);
+            return [written, (g.getRows()[0] as any).level];
+        };
+        return { g, at, onInvalidEdit };
+    }
+
+    it.each([
+        ["without a type", level],
+        ["with dataType number", { ...level, dataType: "number" }],
+    ])("holds a number to the options of a column %s", (_what, column) => {
+        const { g, at, onInvalidEdit } = levels(column);
+        expect(at(99)).toEqual([false, 2]);
+        expect(at("99")).toEqual([false, 2]);
+        expect(onInvalidEdit).toHaveBeenCalledTimes(2);
+
+        // The option, not its text.
+        expect(at("3")).toEqual([true, 3]);
+        g.focusCell(1, 0);
+        g.pasteText("1\n99\n");
+        expect(g.getRows().map((r: any) => r.level)).toEqual([3, 1, 2]);
+        expect(onInvalidEdit).toHaveBeenCalledTimes(3);
+    });
+
+    it("clears a number for null, and writes 0 for emptied text", () => {
+        const { at } = levels({ key: "level", dataType: "number" });
+        expect(at(null)).toEqual([true, null]);
+        expect(at("")).toEqual([true, 0]);
+    });
+});
+
 describe("the boolean cell's checkbox", () => {
     /**
      * Move the pointer onto a cell. The grid reads hover from `pointermove`, on the root —
@@ -924,6 +964,20 @@ describe("booleans, and the range keys", () => {
         }
         // The row beyond the selection is untouched.
         expect(g.getRows()[3].name).toBe("Row 4");
+    });
+
+    it("Delete reports no edit of a cell that is empty already", () => {
+        const onEdit = vi.fn();
+        const data = rows(3);
+        data[0].name = undefined as any;
+        data[1].score = null as any;
+        const g = grid(3, { rows: data, onEdit });
+        g.selectRange(0, 0, 1, 1);
+        key(g, { key: "Delete", code: "Delete" });
+        expect(onEdit.mock.calls.map(([e]) => [e.rowIndex, e.columnKey])).toEqual([
+            [1, "name"],
+            [0, "score"],
+        ]);
     });
 
     it("Delete leaves a readonly column alone", () => {

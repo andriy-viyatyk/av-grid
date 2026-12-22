@@ -11,6 +11,8 @@
  * explicit `width` when it matters.
  */
 
+import { formatDisplayValue } from "./cellValue";
+
 export interface ColumnWidthOptions {
     /** Approximate width of one character in pixels. Default: 8 (for ~14px font). */
     charWidth?: number;
@@ -75,10 +77,9 @@ export function widthForValues(
 
     for (const value of values) {
         if (value === null || value === undefined) continue;
-        // `String(aDate)` is the 40-character `toString()` form, which the grid never
-        // shows — measuring it would size every date column to the maximum.
-        const text = value instanceof Date ? value.toLocaleString() : String(value);
-        const w = text.length * charWidth + padding;
+        // As the cell shows it. `String(aDate)` is the 40-character `toString()` form, and
+        // measuring that would size every date column to the maximum.
+        const w = formatDisplayValue(value).length * charWidth + padding;
         if (w > width) width = w;
     }
 

@@ -34,6 +34,7 @@ decision logs in `plan-done-01.md` … `plan-done-19.md`** — every one of them
 | 77 | The engine as its own package, `av-render-grid`, built and published from this repo; `av-grid` depends on it | ✅ Implemented — not yet released (next: `npm version minor` → 2.15.0; the engine's first publish is manual, see `docs/releasing.md`) |
 | 78 | Code review 2026-12-22, step 1: stop the data loss. Eleven defect fixes in pasting, cutting, editing, stored filters, row keys and column changes | ✅ Implemented — not yet released (a patch: 2.15.2) |
 | 79 | Code review 2026-12-22, step 2: writes go to the right cell. An edit session addressed by key, one batch for every multi-cell write, and a clear end for the held row order | ✅ Implemented — not yet released |
+| 80 | Code review 2026-12-22, step 3: clipboard and values. One module for what a value is, one table for what is on the clipboard, and a copy between grids that keeps the values | ✅ Implemented — not yet released |
 
 ## Task 77 — the engine as its own package
 
@@ -255,6 +256,51 @@ where it was quadratic before (3.1 s at 10,000 rows, now 10 ms); `setRows()` wit
 order is held 57 ms against 21 ms, because it now finds what is new and what is gone. No render-path
 file changed except where `DataCell` hands the editor over.
 
+## Task 80 — clipboard and values (code review, step 3)
+
+**From the review of 2026-12-22, roadmap item 3:** R4 and R9, which remove AVG-B14, B15, B18 to B23 and
+B46 and keep B2, B3, B8, B12 and B17 fixed; AVG-B25 and B26 directly; and B45 and B49, which sat in the
+same two functions.
+
+| Part | What it is now |
+|---|---|
+| `cellValue.ts` (new) | How a value reads, what a typed text becomes, which of two sorts first, when two are the same. It replaces eight answers in six files. Its test is a table of cases, one row per kind of value |
+| `clipboardTable.ts` (new) | What is on the clipboard, as cells: the text, and the values a grid's own copy carries beside it, with the rule for when a column takes the value |
+| `CopyPasteModel` | Reads the selection once into a table and writes every mode from it |
+| `StructureModel` | A blank row or column never gets a key that is taken |
+
+**New public surface:** none. `DisplayFormat` lost `date:…` and `utcToLocal:…`, which drew empty cells.
+
+**The table of cases** (show / as `"date"` / typed into a number column / into a boolean column):
+
+| Value | Shown and copied | As `"date"` | → number | → boolean |
+|---|---|---|---|---|
+| `0` | `0` | `0` | `0` | `false` |
+| `NaN` | `NaN` | `NaN` | `0` | `false` |
+| `""` | empty | empty | `0` | `false` |
+| `null`, `undefined` | empty; `(null)`, `(undefined)` in a filter list | empty | `null` | `false` |
+| `"12"`, `"0"` | the text | — | `12`, `0` | `true`, `false` |
+| `"n/a"` | the text | the text | `0` | `true` |
+| `Date` | `toLocaleString()` | `toLocaleDateString()` | its milliseconds | `true` |
+| invalid `Date` | `Invalid Date` | `Invalid Date` | `0` | `true` |
+| `"2026-01-02"`, an ISO text | the text | that day, in local time | `0` | `true` |
+| an object | `[object Object]`; copied as JSON | the same | `0` | `true` |
+
+Sorted ascending: missing, numbers, `NaN`, dates, invalid dates, text, booleans, the rest.
+
+**Verified:** typecheck, the full suite and the build. 36 of the new tests fail on the code before this
+task. In headless Edge with synthetic events and a stubbed `navigator.clipboard`: a row with an empty
+number, a date, a line break and an option copied and pasted; one cell with a line break; a blank cell
+of our own and one from elsewhere; a text replaced by another listener; cut, by key and by menu; the
+HTML copy; a paste that adds rows and columns; a grid pasted onto itself (0 edits, 10 before).
+
+**Timed at 100,000 rows**, old and new code by turns in one Node process, median: sort by number 17 /
+17 ms, text 77 / 78, date 55 / 53, with missing values 41 / 41, boolean 22 / 22; filter by one option
+2.4 / 2.7, by three 3.3 / 3.2, by 200 options **52 / 3**, by a date 4.1 / 4.7, by text 5.8 / 5.5; search
+over six columns 37 / 35; option list 5.6 / 2.6. The text of a cell costs 14 ns, as before; no other
+render-path code changed. In Edge, a copy of 100,000 × 3 cells takes about 250 ms (115 before) and a paste about
+250 ms (90 before): that is the price of carrying the values.
+
 ## Decision log
 
 | Decision | Why | Cost / notes |
@@ -361,3 +407,16 @@ file changed except where `DataCell` hands the editor over.
 | 79.7 — while the order is held: known rows keep their place, gone ones go, new ones are filtered and come last in a grid that sorts, and in the host's own place in one that does not | The review said "at the end" for both. Without a sort the order is the host's anyway, and a tree that expands a node under a search needs its children below their parent | `onVisibleRowsChange` fires for these changes; it did not while the order was held |
 | 79.8 — `paste()` pastes into the cells selected at the call, as `cut()` clears them | Both can wait on a permission prompt, and the review's argument for cut holds for paste | An `onEdit` that throws now rejects the promise of `paste()`, as it always did for `cut()`; it used to resolve `false` |
 | 79.9 — a blank trailing row the *host* wrote into is not taken back | Found on the way: with `onEdit` returning `false` the grid never learned that the row had been typed in, and deleted it when the focus left | The cell is compared when the row would be dropped, so a refused edit still lets the row go |
+| 80.1 — a `validate` gets the *text* of a copied cell, never its value | It was written for text, and says itself what an empty one means. A value of any type would break the ones that call `.trim()` or parse a formatted number | A column with a `validate` keeps an empty number empty only if its `validate` does |
+| 80.2 — a copied value is written as it is into the column it came from (same `key` and `dataType`), and elsewhere only where the target's type can hold it; the table is in `api.md` | A lookup column holds `5` and shows `Smith`. Pasted into itself it must bring `5`, and into a notes column `Smith` | "The same column" is by key, not by grid, so it also holds in another window and after a remount |
+| 80.3 — the values carry a fingerprint of their text, and an unmatched text is read as text | A `copy` listener of the page, a clipboard manager or another program may have replaced it. Line endings do not count, because Windows changes them | — |
+| 80.4 — for a menu copy the values stay in the page's memory | The async API takes plain text everywhere and a custom type only in Chromium, and there a `paste` event cannot see it. Every later copy a grid makes replaces or voids them | From the menu to another tab goes as text. A text copied elsewhere that is identical to the last menu copy is taken for it: nothing can tell the two apart |
+| 80.5 — a blank cell copied alone writes a line break; `getSelectionText()` still gives `""` | An empty text left the clipboard as it was, so the paste wrote whatever had been copied before. A spreadsheet writes the same line break | — |
+| 80.6 — a `Date` copies as the cell shows it, in a range too (it was ISO); `rowsToCsvText` keeps ISO | One form, and the one a spreadsheet of the same user reads as a date. A file is another matter: it is read elsewhere, and by programs | Visible in a pasted range of dates without a `displayFormat` |
+| 80.7 — a value its `displayFormat` cannot read is shown as it is, not as an empty cell | An empty cell hides data, and *is empty* matched it | `"n/a"` in a date column now shows. A `"date"` of `"2026-01-02"` is that day in every time zone; west of Greenwich it was the day before |
+| 80.8 — an option column is held to its options for numbers too, and a text that names an option becomes that option | `coerce` made a number of the text and skipped the check | An emptied text in a number column with options writes `null` when `0` is not one of them |
+| 80.9 — `null` set into a number column stays `null` | Only text writes `0`; the owner's decision is about text. A custom editor that clears its cell passes `null` | It wrote `0` |
+| 80.10 — values are equal by content: a `Date` by its instant, an object by what is in it, `NaN` to itself; a filter looks its options up in a set | A filter list showed an entry per row for dates and objects, and the entry for `NaN` found nothing | An object that cannot be written down, such as a class instance, is still only itself |
+| 80.11 — `newColumn` gets a new index per call and is asked again for a taken key; a key that stays taken throws, in `addColumns` too | Two columns with one key show and edit the same values. The host cannot see the columns of its own batch | `addColumns` accepted a duplicate silently before |
+| 80.12 — Delete on an empty cell is not an edit | A cut of blank cells reaches it now, and a host that saves on `onEdit` would save for nothing | It reported `undefined` → `null` |
+| 80.13 — `"0"` reads as false in a boolean cell, as it already did when typed | The cell was ticked and a paste of the same text cleared it | — |

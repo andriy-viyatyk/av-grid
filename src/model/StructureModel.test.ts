@@ -152,6 +152,19 @@ describe("adding rows", () => {
         expect(new Set(keys).size).toBe(keys.length);
     });
 
+    it("does not repeat the key of a blank row that was saved and came back", () => {
+        const g = grid(0, {
+            rows: [
+                { id: "new-1", name: "saved", score: 1 },
+                { id: "new-3", name: "saved", score: 1 },
+            ] as any,
+            getRowKey: undefined,
+        });
+        g.model.models.structure.addBlankRows(2);
+        g.addRow();
+        expect(g.getRows().map((r) => r.id)).toEqual(["new-1", "new-3", "new-2", "new-4", "new-5"]);
+    });
+
     it("uses newRow when given one", () => {
         const g = grid(1, { newRow: (i) => ({ id: 500 + i, name: "blank", score: 7 }) });
         expect(g.addRow()?.name).toBe("blank");
@@ -315,6 +328,48 @@ describe("columns", () => {
         const added = g.addColumn();
         expect(added).toBeDefined();
         expect(g.getColumns().filter((c) => c.key === added!.key)).toHaveLength(1);
+    });
+
+    describe("a paste that needs several columns", () => {
+        const pasteWide = (newColumn: any) => {
+            const g = grid(1, { newColumn });
+            g.focusCell(0, 1);
+            g.pasteText("1\t2\t3\t4\t5");
+            return g.getColumns().map((c) => c.key);
+        };
+
+        it("gets keys built from the index, each its own", () => {
+            const newColumn = vi.fn((i: number) => ({ key: `c${i}`, name: `C${i}` }));
+            expect(pasteWide(newColumn)).toEqual(["name", "score", "id", "c3", "c4", "c5"]);
+            expect(newColumn.mock.calls).toEqual([[3], [4], [5]]);
+        });
+
+        it("asks again when the host looked for a free key by itself", () => {
+            // It cannot see the columns of the same batch: from 3 and from 4 it comes to `c5`.
+            const taken = new Set(["c3", "c4"]);
+            const newColumn = (i: number) => {
+                while (taken.has(`c${i}`)) i++;
+                return { key: `c${i}`, name: `C${i}` };
+            };
+            expect(pasteWide(newColumn)).toEqual(["name", "score", "id", "c5", "c6", "c7"]);
+        });
+
+        it("says so when every column gets the same key", () => {
+            const added = vi.fn();
+            const g = grid(1, { newColumn: () => ({ key: "c", name: "C" }), onAddColumns: added });
+            g.focusCell(0, 2);
+            expect(() => g.pasteText("1\t2\t3")).toThrow(/with the key "c".*build the key from/);
+            // Before the host heard of any, and before anything was written.
+            expect(added).not.toHaveBeenCalled();
+            expect(g.getColumns()).toHaveLength(3);
+            expect(g.getRows()).toEqual(rows(1));
+        });
+    });
+
+    it("refuses a column with a key that is taken", () => {
+        const g = grid(1);
+        expect(() => g.addColumns([{ key: "name" }])).toThrow(/with the key "name"/);
+        expect(g.getColumns()).toHaveLength(3);
     });
 
     it("deletes by column key", () => {

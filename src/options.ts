@@ -207,7 +207,13 @@ export interface AVGridOptions<R = any> {
      */
     newRow?: ((index: number) => R) | undefined;
 
-    /** What a blank column looks like. The default is `{ key: "column<n>", name: "Column <n>" }`. */
+    /**
+     * What a blank column looks like. The default is `{ key: "column<n>", name: "Column <n>" }`.
+     *
+     * The index starts at the number of columns and is different on every call, also within one
+     * batch: a paste that needs three more columns asks three times before it adds any. A key that
+     * is taken already is asked for again, with the next index.
+     */
     newColumn?: ((index: number) => Column<R>) | undefined;
 
     /** Text on the add-row button. Default `` `add ${rowNoun}` ``, so `"add row"`. */

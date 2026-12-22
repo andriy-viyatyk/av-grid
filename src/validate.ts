@@ -19,7 +19,8 @@
  */
 
 import { detectColumnWidth, widthForValues } from "./column-width";
-import { columnDisplayValue, gatherByGroup, isChromeColumn, isPinnedLeft } from "./gridUtils";
+import { columnDisplayValue, valueLabel } from "./cellValue";
+import { gatherByGroup, isChromeColumn, isPinnedLeft, isValuelessOption } from "./gridUtils";
 import { isTextFilterOp, textFilterOpNeedsText, TEXT_FILTER_OPS } from "./textFilterOps";
 import type { AVGridOptions, ResolvedOptions } from "./options";
 import type {
@@ -836,11 +837,14 @@ export function validateFilters<R>(
                         `Omit it — or pass an empty array — to remove the filter.`,
                 );
             }
-            normalized.value = normalized.value.map((option: any) =>
-                option !== null && typeof option === "object" && "value" in option
-                    ? (option as DisplayOption)
-                    : { value: option, label: String(option ?? "") },
-            );
+            normalized.value = normalized.value.map((option: any): DisplayOption => {
+                if (option !== null && typeof option === "object" && "value" in option) {
+                    return option;
+                }
+                // The option `(undefined)` as JSON gives it back: with its name, without its value.
+                if (isValuelessOption(option)) return { ...option, value: undefined };
+                return { value: option, label: valueLabel(option, normalized.displayFormat) };
+            });
         }
 
         return normalized;

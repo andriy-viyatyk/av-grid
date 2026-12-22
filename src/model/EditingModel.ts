@@ -53,7 +53,7 @@
  * server lookup, say — talks to a session that is over, and changes nothing.
  */
 
-import { gridBoolean } from "../gridUtils";
+import { gridBoolean } from "../cellValue";
 import type {
     CellEdit,
     CellEditor,

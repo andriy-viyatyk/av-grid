@@ -652,7 +652,7 @@ export class GridInteractions<R> {
     private onPaste = (e: ClipboardEvent): void => {
         if (!this.model.models.copyPaste.enabled) return;
         if (this.fromEditableControl(e.target)) return;
-        if (this.model.models.copyPaste.pasteFromEvent(e)) e.preventDefault();
+        this.model.models.copyPaste.pasteFromEvent(e);
     };
 
     // -----------------------------------------------------------------------

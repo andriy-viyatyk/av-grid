@@ -26,7 +26,7 @@
 
 import type { AVGridModel } from "../model/AVGridModel";
 import type { Column, DisplayFormat, Filter, TextFilterValue } from "../types";
-import { formatDisplayValue } from "../gridUtils";
+import { formatDisplayValue, valueLabel } from "../cellValue";
 import { textFilterOpLabel, textFilterOpNeedsText } from "../textFilterOps";
 import { createIconButton } from "./Button";
 import { chevronDownIcon, chevronUpIcon, closeIcon } from "./icons";
@@ -60,7 +60,7 @@ function optionText(option: any, displayFormat?: DisplayFormat): string {
     if (option?.value instanceof Date) {
         return formatDisplayValue(option.value, displayFormat);
     }
-    const label = option?.label ?? String(option?.value ?? "");
+    const label = option?.label ?? valueLabel(option?.value, displayFormat);
     return label.length ? label : EMPTY_LABEL;
 }
 

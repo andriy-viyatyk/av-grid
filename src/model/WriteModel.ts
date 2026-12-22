@@ -14,9 +14,15 @@
  * 3. marks what it touched once at the end, not once per cell — also when a callback threw, or
  *    the cells already written would keep showing their old values;
  * 4. reports each cell exactly as typing does: `validate`, then `onInvalidEdit` or `onEdit`.
+ *
+ * What a column makes of a text is `cellValue.ts`'s to say, and when a copied value is written as it
+ * is, `clipboardTable.ts`'s.
  */
 
-import { defaultValidate, isChromeColumn } from "../gridUtils";
+import { parseValue, sameValue } from "../cellValue";
+import { CopiedValue, takesCopiedValue } from "../clipboardTable";
+import { isNullOrUndefined } from "../core/utils";
+import { isChromeColumn } from "../gridUtils";
 import type { Column, InvalidEditEvent } from "../types";
 import type { AVGridModel } from "./AVGridModel";
 import type { RowRef } from "./RowsModel";
@@ -33,7 +39,10 @@ export interface CellBlock<R> {
     columns: ColumnRef[];
 }
 
-/** The raw value for one cell, before validation. `r` and `c` count within the block. */
+/**
+ * The raw value for one cell, before validation: a text, a value, a `CopiedValue`, or `undefined` to
+ * clear it. `r` and `c` count within the block.
+ */
 export type CellValue<R> = (row: R, column: Column<R>, r: number, c: number) => any;
 
 export class WriteModel<R> {
@@ -146,17 +155,23 @@ export class WriteModel<R> {
 
         const row = ref.row;
         const rowKey = ref.key;
-        const rawValue = valueOf(row, column, r, c);
+        const given = valueOf(row, column, r, c);
+        const copied = given instanceof CopiedValue ? given : undefined;
+        const rawValue = copied ? copied.text : given;
         const previousValue = (row as any)[column.key];
 
-        const value = column.validate
-            ? column.validate(column, row, rawValue)
-            : this.coerce(column, row, rawValue, previousValue);
+        // A copied value is one that a column held, so there is nothing to make of it.
+        const exact = copied && !column.validate && takesCopiedValue(column, copied);
+        const value = exact
+            ? copied.value
+            : column.validate
+              ? column.validate(column, row, rawValue)
+              : parseValue(column, rawValue, previousValue);
 
-        // `defaultValidate` returns undefined for a value that is not one of the column's
-        // options — the one case the reference beeped at. Clearing a cell passes undefined in
-        // deliberately, and is not a rejection.
-        if (value === undefined && rawValue !== undefined && rawValue !== "") {
+        // `parseValue` returns undefined for a value that is not one of the column's options —
+        // the one case the reference beeped at. Clearing a cell passes undefined in deliberately,
+        // and is not a rejection.
+        if (value === undefined && !exact && rawValue !== undefined && rawValue !== "") {
             this.reportInvalid({
                 value: rawValue,
                 row,
@@ -168,7 +183,11 @@ export class WriteModel<R> {
             return;
         }
 
-        if (previousValue === value) return;
+        if (sameValue(previousValue, value)) return;
+        // Clearing a cell that has nothing in it changes nothing.
+        if (rawValue === undefined && isNullOrUndefined(previousValue) && isNullOrUndefined(value)) {
+            return;
+        }
 
         outcome.reported = true;
         const accepted = this.model.models.rows.reportEdit(row, () =>
@@ -222,32 +241,6 @@ export class WriteModel<R> {
             index,
         };
     };
-
-    /**
-     * `defaultValidate`, plus one thing the reference did not do: a column with no declared
-     * `dataType` whose cell *held* a number keeps holding one.
-     *
-     * An editor always hands back a string. Without this, one edit turns a numeric column into
-     * a column of strings — after which it sorts lexicographically ("10" before "9"), aligns
-     * left, and formats differently, all from a change the user cannot see. The reference lived
-     * with that because Persephone's grids declare their types; a grid whose columns are
-     * inferred cannot afford to.
-     *
-     * Only when the string really is a number: "n/a" typed into a number cell stays "n/a",
-     * which is what a host that wanted a free-text column would expect.
-     */
-    private coerce(column: Column<R>, row: R, raw: any, previous: any): any {
-        if (
-            column.dataType === undefined &&
-            typeof previous === "number" &&
-            typeof raw === "string" &&
-            raw.trim() !== "" &&
-            Number.isFinite(Number(raw))
-        ) {
-            return Number(raw);
-        }
-        return defaultValidate(column, row, raw);
-    }
 
     /**
      * The repaint after a write. One row marks that row; anything larger marks everything, which

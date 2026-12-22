@@ -280,8 +280,8 @@ type EditOrigin = "key" | "pointer" | "typing";
 | `canDeleteRows` | `boolean` | `false` | `Ctrl+Delete`. |
 | `canAddColumns` | `boolean` | `false` | `Ctrl+Shift+Insert`, `Ctrl+→` off the last column, and a `+` in the header. |
 | `canDeleteColumns` | `boolean` | `false` | `Ctrl+Shift+Delete`. |
-| `newRow` | `(index: number) => R` | `{}` plus a unique row-key placeholder | What a blank row contains. |
-| `newColumn` | `(index: number) => Column<R>` | `{ key: "column<n>", name: "Column <n>" }` | What a blank column looks like. |
+| `newRow` | `(index: number) => R` | `{}` plus a row-key placeholder that no row has | What a blank row contains. |
+| `newColumn` | `(index: number) => Column<R>` | `{ key: "column<n>", name: "Column <n>" }` | What a blank column looks like. The index starts at the number of columns and is different on every call, also within one batch: a paste that needs three more columns asks three times before it adds any. A key that is taken is asked for again with the next index; a host that keeps returning the same key gets an error. |
 | `addRowLabel` | `string` | `` `add ${rowNoun}` `` | Text on the add-row button. Overrides `rowNoun` for the button. |
 | `rowNoun` | `string` | `"row"` | What this grid calls one of its rows, **singular** — the grid pluralises it. Feeds the three row items in the context menu and the add-row button. Columns are unaffected. |
 | `onAddRows` | `(e: AddRowsEvent<R>) => void \| boolean` | — | Before the insert. Return `false` to cancel; mutate `e.rows` to fill them in. |
@@ -318,7 +318,8 @@ you wrote yourself, after returning `false` from `onEdit`, counts as typing.
 `Ctrl+C` copies the selected range as tab-separated text (which Excel, Sheets and Numbers paste as
 cells); `Ctrl+Shift+C` adds a header row; `Ctrl+V` pastes into the selection; `Ctrl+X` copies then
 clears, on an `editable` grid. A paste writes through the same path as typing, so `validate`,
-`readonly` and `onEdit` all still apply.
+`readonly` and `onEdit` all still apply. Between grids, a copy and a paste keep the values themselves:
+see [What a copy carries](#what-a-copy-carries).
 
 ### Layout
 
@@ -782,7 +783,9 @@ ctrl+X, all four Copy as… modes and `getSelectionText()` — so they cannot di
 value is not stringified on the way out, so `copyAsJson` keeps a number a number.
 
 Copy only. There is no `pasteValue`: `validate` already coerces an incoming value on typing,
-pasting and range-delete alike, and a paste-only hook would be a second place to do one job.
+pasting and range-delete alike, and a paste-only hook would be a second place to do one job. It
+changes the *text*: pasted back into its own column, the cell brings the value the row holds (see
+[What a copy carries](#what-a-copy-carries)).
 
 ### Which hook feeds what
 
@@ -792,12 +795,12 @@ each one tries; the first hook present wins.
 | Consumer | Order |
 |---|---|
 | **What the cell shows** | `render` → the checkbox/tick (`dataType: "boolean"`) → `formatValue` → `displayFormat` → `row[key]`, a `0` shown empty under `hideZero` |
-| **Sorting** | `rowCompare` → `sortValue` → `row[key]`; whichever value is reached is compared by its runtime type (number, string via `localeCompare`, `Date` by instant, boolean, nullish first) |
+| **Sorting** | `rowCompare` → `sortValue` → `row[key]`; whichever value is reached is compared by its runtime type (number, string via `localeCompare`, `Date` by instant, boolean). A column of several types sorts by type first: missing, number, `NaN`, date, text, boolean |
 | **The search box** | `formatValue` → `displayFormat` → `row[key]` |
-| **A filter's row test** | `filter.match(value, row, column)` when the column has a custom `filter`, which reads whatever it likes; a `"text"` filter matches the search box's projection — `formatValue` → `displayFormat` → `row[key]`, `String()`-coerced, case-insensitive; otherwise (`"options"`) `formatValue` → `row[key]` |
-| **A filter's option list** | values from `formatValue` → `row[key]`; each label through `displayFormat` |
+| **A filter's row test** | `filter.match(value, row, column)` when the column has a custom `filter`, which reads whatever it likes; a `"text"` filter matches the search box's projection — `formatValue` → `displayFormat` → `row[key]`, as the text on screen, case-insensitive; otherwise (`"options"`) `formatValue` → `row[key]`, compared by value: a `Date` by its instant, an object by its content |
+| **A filter's option list** | values from `formatValue` → `row[key]`, each once; each label through `displayFormat` |
 | **Copy** | `copyValue` → `formatValue` → `displayFormat` → text of `render` → `row[key]` |
-| **Paste** | `validate` → `defaultValidate` for the column's `dataType` |
+| **Paste** | `validate`, with the text → the copied value itself, [where the column can hold it](#what-a-copy-carries) → `defaultValidate` for the column's `options` and `dataType` |
 
 Two rows in that table surprise people, and both are deliberate:
 
@@ -860,15 +863,21 @@ sorts as strings whatever its `dataType` says. Give it a `sortValue` if that is 
 ### `displayFormat`
 
 ```ts
-type DisplayFormat = "text" | "date" | "dateTime" | "phone" | `date:${string}` | `utcToLocal:${string}`;
+type DisplayFormat = "text" | "date" | "dateTime" | "phone";
 ```
 
 | Value | Renders |
 |---|---|
 | `"text"` (default) | `String(value)`; a `Date` becomes `toLocaleString()`. |
-| `"date"` | `toLocaleDateString()`. A date-shaped string is parsed first. |
-| `"dateTime"` | `toLocaleString()`. |
-| `"phone"` | A 10-character string as `(123) 456-7890`; anything else unchanged. |
+| `"date"` | `toLocaleDateString()`. A date-shaped string is parsed first; `"2026-01-02"`, a day without a time, is that day in every time zone. |
+| `"dateTime"` | `toLocaleString()`, from the same values. |
+| `"phone"` | Ten digits, as text or as a number, as `(123) 456-7890`. |
+
+A value the format is not for — `"n/a"` in a date column — is shown as it is, not as an empty cell.
+
+For another pattern or a time zone, use `formatValue`. (The type used to list
+`date:<pattern>` and `utcToLocal:<pattern>` as well. They were never implemented and drew empty cells;
+an untyped page that still passes one now sees the value without a format.)
 
 ### `hidden`
 
@@ -1034,8 +1043,9 @@ are *all* fixed widths.
 Return the value to commit. Return `undefined` to reject the edit, which fires `onInvalidEdit`.
 With no `validate`, `defaultValidate` coerces to `dataType`: `"number"` through `Number()`,
 `"boolean"` treating `"false"` / `"no"` / `"0"` as false, and a column with an
-`options` **array** rejecting anything not in it — unless the column has `freeText: true`, whose
-options are only suggestions. Function and async `options` are never checked here (they cannot be
+`options` **array** rejecting anything not in it, numbers too — unless the column has
+`freeText: true`, whose options are only suggestions. A text that names an option becomes that option:
+`"2"` pasted over `options: [1, 2, 3]` is the number `2`. Function and async `options` are never checked here (they cannot be
 resolved synchronously), so a paste into such a column is always accepted. This is what a paste
 and `setCellValue` go through; a `validate` of your own still runs on a `freeText` column and can
 reject, which fires `onInvalidEdit` as usual.
@@ -1044,7 +1054,13 @@ reject, which fires `onInvalidEdit` as usual.
 pasted. So `N/A` or `1,234` becomes `0`; a `validate` of your own changes that, for example to strip
 the comma or to return `undefined` and keep the old value. The **Delete key** is not text: it passes
 `undefined`, which `defaultValidate` turns into `null` in a number column, and a `validate` receives
-that same `undefined`.
+that same `undefined`. A `null` you set yourself, with `setCellValue` or from a custom editor, stays
+`null` as well. In a number column with `options`, an emptied text writes `0` only if `0` is one of
+them, and `null` otherwise.
+
+Typed and pasted values reach a `validate` **as text**, also when they were copied from a grid. An
+empty number cell copied there arrives as `""`, so a `validate` that wants it to stay empty returns
+`null` for that.
 
 ### `editor` — a custom cell editor
 
@@ -1240,7 +1256,7 @@ what `getRowKey` returns.
 | `addRow(index?)` | `R \| undefined` | One blank row from `newRow`, focused. |
 | `deleteRows(rowKeys)` | `boolean` | By key, not index, not row object. |
 | `deleteSelectedRows()` | `boolean` | What `Ctrl+Delete` does — the rows the *cell* selection covers. |
-| `addColumns(columns, index?)` | `Column<R>[]` | Index into `getColumns()`. |
+| `addColumns(columns, index?)` | `Column<R>[]` | Index into `getColumns()`. Throws for a key that another column has. |
 | `addColumn(index?)` | `Column<R> \| undefined` | One blank column from `newColumn`. |
 | `deleteColumns(columnKeys)` | `boolean` | |
 
@@ -1406,7 +1422,7 @@ scrolled out from under an open popover re-anchors it to a different row.
 | `copySelection(mode?)` | `Promise<boolean>` | The programmatic path, and it can be refused. |
 | `getSelectionText(mode?)` | `string` | Without going near the clipboard. |
 | `paste()` | `Promise<boolean>` | Reading the clipboard is permission-gated. Pastes into the cells that were selected at the call, not at the answer. |
-| `pasteText(text)` | `boolean` | No clipboard involved. |
+| `pasteText(text)` | `boolean` | No clipboard involved: the text is all there is. |
 | `cut()` | `Promise<boolean>` | Copy then clear — the cells that were selected at the call. Clears nothing unless the grid is editable. |
 
 ```ts
@@ -1429,8 +1445,42 @@ validation and `onEdit` that typing does.
 
 A **blank line is a row of blank cells**, as it is in what a spreadsheet copies: it clears the cells it
 lands on, and the values below it stay in their rows. Only the line ending at the very end of the
-text adds no row. The checkbox column and other `isStatusColumn` columns take no value: a paste over
+text adds no row. A blank cell copied alone is such a line, so pasting it clears a cell;
+`getSelectionText()` gives `""` for it. The checkbox column and other `isStatusColumn` columns take no value: a paste over
 a selection that includes one starts at the first data column.
+
+#### What a copy carries
+
+Every copy is text, one form per value: a date as the cell shows it, an object as JSON, a number as
+JavaScript writes it. `copyAsJson` alone keeps the values as they are.
+
+Text loses what a cell held: an empty number cell is the same `""` as an emptied text, and a cell with a
+line break in it looks like two rows. So `copy` and `copyAsHtmlTable` also carry **the values**, and a
+paste into a grid (`Ctrl+V` or `paste()`) uses them where the target column can hold them:
+
+| The target | What is written |
+|---|---|
+| The column it was copied from (same `key`, same `dataType`) | The value itself, always |
+| Any column, when the cell was blank | The same blank: an empty number stays `null`, not `0` |
+| A `"number"` or `"boolean"` column | A number or a boolean as it is, whatever its `formatValue` showed. Anything else: the text rule |
+| A column without a `dataType` | The value, when the cell showed it without a `formatValue`, `render` or `copyValue`; a `Date` in any case. Otherwise the text rule |
+| A `"string"` column | The text |
+| A column with an `options` array | As above, if the value is one of them; otherwise the text rule, which may refuse it |
+| A column with a `validate` | What `validate` makes of the **text**, as in every paste |
+| A `readonly` or status column | Nothing |
+
+*The text rule* is what happens to text from anywhere else: a spreadsheet, another program,
+`pasteText()`. It is the column's `dataType` and `options`, as if the text had been typed.
+
+An object or a `Date` is pasted as a new object, never as a second reference to the copied one. A class
+instance or a function cannot be carried; its text is pasted.
+
+The values are used only while the clipboard still holds the text they were copied with. `Ctrl+C` puts
+them on the clipboard beside the text, for every tab and window. `copySelection()` and the context menu
+cannot — the async clipboard takes only text — so the page remembers them, for its own grids, until
+the next copy a grid makes. Two consequences: in another tab, a cell copied from the *menu* arrives as
+text; and a text copied from another program that is the same to the letter as the last menu copy is
+taken for it.
 
 **`Ctrl+C` does not come through `copySelection()`** — it goes through the browser's own copy
 event, which needs no permission. `copySelection()` and `paste()` are the programmatic paths:
@@ -1697,7 +1747,9 @@ grid.setFilters([{ columnKey: "status", value: ["open", "pending"] }]);
 
 Everything else is filled in from the column, and bare values are expanded to `{ value, label }`
 options — so `getFilters()` gives back **more** than was passed in. That normalized form is what
-the chips read and what `persistFilters` stores, and it is safe to hand straight back.
+the chips read and what `persistFilters` stores, and it is safe to hand straight back. It also
+survives `JSON.stringify`, except that a `Date` becomes a string: pass what you parsed through
+`reviveFilters`.
 
 An empty or absent `value` means **no filter at all**, which is why applying one and removing it
 are the same call: applying an empty selection means "no filter", not "no rows".
@@ -1761,14 +1813,14 @@ grid.setFilters([{ columnKey: "email", value: { op: "blank" } }]);              
 The rules, all shared with the checklist where they can be:
 
 - **It filters locally.** `match` runs case-insensitively against the *displayed* text — the
-  same `formatValue` → `displayFormat` → `row[key]` projection the search box matches,
-  `String()`-coerced — so a date column filters by what its cells actually show, and a nullish
+  same `formatValue` → `displayFormat` → `row[key]` projection the search box matches, as the
+  text on screen — so a date column filters by what its cells actually show, and a nullish
   cell never matches a comparing operator. `equals` compares the whole displayed string. (Under
   [`externalFilter`](#host-owned-filtering-and-sorting) the local test never runs and the host
   reads `op` and `text` instead.)
 - **`blank` and `notBlank` read the same displayed text**: a cell is *empty* when that text is
-  empty **after trim** — `null`, `undefined`, `""`, whitespace, or a `formatValue` /
-  `displayFormat` that produced nothing. So on a formatted column *is empty* means "shows
+  empty **after trim** — `null`, `undefined`, `""`, whitespace, or a `formatValue` that
+  produced nothing. So on a formatted column *is empty* means "shows
   nothing", not "holds no value"; it is the one rule a user can predict from the screen.
   `notBlank` is the exact complement — every row satisfies exactly one of the two. This is a
   different notion of empty from the options checklist's `(null)` / `(undefined)` entries, which
@@ -2857,8 +2909,8 @@ should not have to reimplement them.
 | `formatDisplayValue(value, format?)` | What a cell shows, for a `DisplayFormat`. |
 | `defaultCompare(propertyKey?)` | The comparator the grid sorts by. |
 | `filterRows(rows, columns, searchString?, filters?, filterColumns?)` | The whole filter pass. Returns the *same array* when nothing filters. `columns` is what the search runs over; `filterColumns` (default: `columns`) is where each filter's column is looked up — the grid passes its visible columns and its full set, so a filter on a `hidden` column still resolves to its column. |
-| `columnDisplayValue(column, row)` | The plain-text projection used for sort, filter and copy. |
-| `rowsToCsvText(rows, columns, withHeaders?, tabDelimiter?)` | What `Ctrl+C` produces. |
+| `columnDisplayValue(column, row)` | What a cell shows before it is made a text: `formatValue` → `displayFormat` → `row[key]`. |
+| `rowsToCsvText(rows, columns, withHeaders?, tabDelimiter?)` | Rows as CSV or TSV, for a file: a `Date` without a format is written as ISO, where `Ctrl+C` writes what the cell shows. |
 | `defaultValidate(column, row, value)` | The coercion applied when a column has no `validate`. |
 | `gridBoolean(v)` / `falseString(v)` | The grid's truthiness for boolean columns. |
 | `highlightText(text, searchString)` | Escape `text` and wrap each search word in `<span class="avg-search-match">`. For text outside the grid — a summary line, a panel. **Inside a cell use `CellContext.highlight`**, which already holds the grid's search and honours `highlightSearch: false`. |

@@ -23,7 +23,7 @@
 import type { RenderCellParams, RenderedCell } from "av-render-grid";
 import type { AVGridModel } from "../model/AVGridModel";
 import type { CellContext, Column, TreeColumnOptions } from "../types";
-import { columnDisplayValue, formatDisplayValue, gridBoolean } from "../gridUtils";
+import { cellText, gridBoolean } from "../cellValue";
 import { checkedIcon, checkIcon, chevronRightIcon, spinnerIcon, uncheckedIcon } from "./icons";
 import type { TreeGutter } from "../model/TreeColumnModel";
 import { appendClass, applyCellStyle, setText } from "./cellDom";
@@ -548,7 +548,7 @@ export function renderDataCell<R>(
         }
         if (target.innerHTML !== wanted) target.innerHTML = wanted;
     } else {
-        const text = displayText(column, row, value);
+        const text = cellText(column, row, value);
         // The search words are already split and lowercased on `data` — this is a length check
         // per cell, so a grid with no search pays for the feature exactly once per paint.
         const words = model.data.searchWords;
@@ -568,23 +568,6 @@ export function renderDataCell<R>(
 
     applyCellStyle(el, p.style);
     return el;
-}
-
-/** The reference's `DefaultCellFormater`, reduced to the string it ends up producing. */
-function displayText<R>(column: Column<R>, row: R, value: unknown): string {
-    if (column.formatValue || column.displayFormat) {
-        const formatted = columnDisplayValue(column, row);
-        return formatted === null || formatted === undefined
-            ? ""
-            : String(formatted);
-    }
-    if (value === null || value === undefined) return "";
-    if (typeof value === "string") return value;
-    if (typeof value === "number") {
-        return value === 0 && column.hideZero ? "" : String(value);
-    }
-    if (value instanceof Date) return formatDisplayValue(value);
-    return String(value);
 }
 
 /**
@@ -686,7 +669,7 @@ export function renderFooterCell<R>(
     } else {
         setCellText(
             el,
-            displayText(column, row, value),
+            cellText(column, row, value),
             setMode(el, "text"),
         );
     }
