@@ -104,6 +104,7 @@ interface Ranges {
     focusCol: number;
 }
 
+/** No focus, or one that is still waiting for its row — see `place`. */
 const NO_RANGES: Ranges = {
     rowStart: -1,
     rowEnd: -1,
@@ -112,6 +113,57 @@ const NO_RANGES: Ranges = {
     focusRow: -1,
     focusCol: -1,
 };
+
+type Selection<R> = NonNullable<CellFocus<R>["selection"]>;
+
+function rangesOf(selection: Selection<any>): Ranges {
+    return {
+        rowStart: Math.min(selection.rowStart, selection.rowEnd),
+        rowEnd: Math.max(selection.rowStart, selection.rowEnd),
+        colStart: Math.min(selection.colStart, selection.colEnd),
+        colEnd: Math.max(selection.colStart, selection.colEnd),
+        focusRow: selection.rowEnd,
+        focusCol: selection.colEnd,
+    };
+}
+
+/** One corner of the focus along one axis: the key that names it, and where it was last. */
+interface Corner {
+    key: unknown;
+    index?: number;
+}
+
+/**
+ * Where the two corners of the focus are now, along one axis. By key; by the old index, held
+ * inside `first`…`last`, only when nothing has that key any more.
+ *
+ * `intact` says that the range may stay as it is. It may not once a corner has moved: the cells
+ * between the two are different ones then.
+ */
+function placeAxis(
+    find: (corner: Corner) => number,
+    start: Corner,
+    end: Corner,
+    first: number,
+    last: number,
+    keepUnknown: boolean,
+): { start: number; end: number; intact: boolean; found: boolean } {
+    const clamp = (index = first) => Math.max(first, Math.min(index, last));
+    const startAt = find(start);
+    const endAt = find(end);
+
+    if (endAt < 0) {
+        const intact = keepUnknown && startAt < 0;
+        return { start: clamp(start.index), end: clamp(end.index), intact, found: false };
+    }
+    const still = (at: number, { index = at }: Corner) => at >= 0 && at === index;
+    return {
+        start: startAt,
+        end: endAt,
+        intact: still(startAt, start) && still(endAt, end),
+        found: true,
+    };
+}
 
 /**
  * Do two focus values mean the same thing?
@@ -180,14 +232,11 @@ const NAVIGATION_KEYS = new Set([
     "End",
 ]);
 
+/** A focus that is on a cell: its selection is there, and its indices and keys agree. */
+type PlacedFocus<R> = CellFocus<R> & { selection: Selection<R> };
+
 export class FocusModel<R> {
     readonly model: AVGridModel<R>;
-
-    /**
-     * Set by row-add and row-delete (task 14) to say "the focus keys are stale, re-derive the
-     * focus from its indices on the next validation".
-     */
-    focusFromIndex = false;
 
     private _focus?: CellFocus<R>;
     private ranges: Ranges = NO_RANGES;
@@ -409,8 +458,10 @@ export class FocusModel<R> {
         if (!focus) return;
         // Nothing can be dragging before the grid has had a pointer on it, whatever a restored
         // value claims.
-        this._focus = focus.isDragging ? { ...focus, isDragging: false } : focus;
-        this.ranges = this.deriveRanges(this._focus);
+        const initial = focus.isDragging ? { ...focus, isDragging: false } : focus;
+        const placed = this.place(initial, true);
+        this._focus = placed ?? initial;
+        this.ranges = placed ? rangesOf(placed.selection) : NO_RANGES;
     };
 
     clearFocus = (): void => {
@@ -422,8 +473,7 @@ export class FocusModel<R> {
     // -----------------------------------------------------------------------
 
     /**
-     * Apply an update to the focus, mark exactly the cells whose appearance changed, and
-     * report the new value.
+     * Apply an update to the focus: what the user, the host or another model asked for.
      *
      * The updater form is the reference's, and it earns its keep: several of the callers need
      * to inspect the *previous* focus before deciding what the next one is, and one of them
@@ -431,22 +481,42 @@ export class FocusModel<R> {
      */
     private applyFocus(
         updater: (previous: CellFocus<R> | undefined) => CellFocus<R> | undefined,
-        cause: "user" | "data" = "user",
     ): void {
-        const previous = this._focus;
-        const next = updater(previous);
-        // By value, not by identity. Identity alone was enough while every caller was internal
-        // and returned the previous object when it meant "no change" — `validateFocus` still
-        // does. It stops being enough the moment a host echoes the focus back as an option: the
-        // object that comes back is equal but new, and re-applying it would repaint, re-fire
-        // `onFocusChange`, and hand the host another new object to echo. That is a loop.
-        if (sameFocus(next, previous)) return;
+        const wanted = updater(this._focus);
+        if (wanted === this._focus && this.ranges !== NO_RANGES) return;
+        this.moveFocus(wanted, wanted && this.place(wanted, true), "user");
+    }
 
+    /**
+     * Store the focus, mark exactly the cells whose appearance changed, and report the new value.
+     *
+     * `placed` is where it is, `undefined` while its row or column is not there.
+     */
+    private moveFocus(
+        wanted: CellFocus<R> | undefined,
+        placed: PlacedFocus<R> | undefined,
+        cause: "user" | "data",
+    ): void {
+        const next = placed ?? wanted;
         const oldRanges = this.ranges;
-        this._focus = next;
-        this.ranges = this.deriveRanges(next);
+        const ranges = placed ? rangesOf(placed.selection) : NO_RANGES;
 
-        this.markChanged(oldRanges, this.ranges);
+        // By value, not by identity: a host that echoes the focus back as an option hands over an
+        // object that is equal but new, and re-applying it would repaint, re-fire `onFocusChange`,
+        // and hand the host another new object to echo. That is a loop.
+        if (sameFocus(next, this._focus)) {
+            // The same focus, whose row has appeared only now.
+            if (placed && oldRanges === NO_RANGES) {
+                this.ranges = ranges;
+                this.markChanged(oldRanges, ranges);
+            }
+            return;
+        }
+
+        this._focus = next;
+        this.ranges = ranges;
+
+        this.markChanged(oldRanges, ranges);
         // An open editor belongs to the cell it was opened on. This is the reference's
         // `useModel()` effect, called from the one place the focus can actually move instead of
         // on every React render. Not when it was the *data* that moved: the editor follows its own
@@ -458,42 +528,80 @@ export class FocusModel<R> {
         this.model.models.structure.dropUntouchedTrailingRow();
     }
 
-    private deriveRanges(focus: CellFocus<R> | undefined): Ranges {
-        if (!focus) return NO_RANGES;
+    /**
+     * Put a focus on the cell its **keys** name, with keys and indices that agree. This is the one
+     * place that decides where a focus is, whoever it came from: a click, a host's stored value, or
+     * the focus the grid already had when its rows or columns changed.
+     *
+     * - Keys first. A stored index says where the cell was, and another cell may be there by now.
+     * - The index only when no row, or no column, has the key: the next best cell is the one that
+     *   took its place.
+     * - A range whose corners moved collapses onto the focused cell. The rows it covered are no
+     *   longer the ones between its corners.
+     *
+     * `keepUnknown` is for a focus from outside: when the keys of both corners are unknown, a host
+     * that makes new keys on every load still gets its range back, by index.
+     *
+     * `undefined` when there is nothing to put it on: no rows yet, or a key without an index that no
+     * row has. Such a focus waits. Every change of the rows and columns tries again.
+     */
+    private place(focus: CellFocus<R>, keepUnknown: boolean): PlacedFocus<R> | undefined {
+        const { rows, columns, firstDataColumnIndex } = this.model.data;
+        if (!rows.length || !columns.length) return undefined;
 
-        const selection = focus.selection;
-        if (selection) {
-            const rowStart = Math.min(selection.rowStart, selection.rowEnd);
-            const rowEnd = Math.max(selection.rowStart, selection.rowEnd);
-            const colStart = Math.min(selection.colStart, selection.colEnd);
-            const colEnd = Math.max(selection.colStart, selection.colEnd);
-            return {
-                rowStart,
-                rowEnd,
-                colStart,
-                colEnd,
-                focusRow: selection.rowEnd,
-                focusCol: selection.colEnd,
-            };
-        }
+        // The old index first: it answers most calls, a drag among them, without a scan, and it
+        // tells two rows with one key apart.
+        const { getRowKey } = this.model.options;
+        const findRow = ({ key, index }: Corner): number => {
+            const row = index === undefined ? undefined : rows[index];
+            if (row !== undefined && getRowKey(row) === key) return index as number;
+            return rows.findIndex((r) => getRowKey(r) === key);
+        };
+        const findColumn = ({ key }: Corner): number => columns.findIndex((c) => c.key === key);
 
-        // A focus set by the host may carry keys only. Resolving them costs one pass over the
-        // rows, which is why every focus the grid produces itself carries indices too.
-        const getRowKey = this.model.options.getRowKey;
-        const rowIndex = this.model.data.rows.findIndex(
-            (r) => getRowKey(r) === focus.rowKey,
+        const old: Partial<Selection<R>> = focus.selection ?? {
+            rowKeyStart: focus.rowKey,
+            colKeyStart: focus.columnKey,
+        };
+        const row = placeAxis(
+            findRow,
+            { key: old.rowKeyStart, index: old.rowStart },
+            { key: focus.rowKey, index: old.rowEnd },
+            0,
+            rows.length - 1,
+            keepUnknown,
         );
-        const colIndex = this.model.data.columns.findIndex(
-            (c) => c.key === focus.columnKey,
+        const col = placeAxis(
+            findColumn,
+            { key: old.colKeyStart, index: old.colStart },
+            { key: focus.columnKey, index: old.colEnd },
+            // Not onto chrome, which cannot be focused otherwise either.
+            Math.min(firstDataColumnIndex, columns.length - 1),
+            columns.length - 1,
+            keepUnknown,
         );
-        if (rowIndex < 0 || colIndex < 0) return NO_RANGES;
+        if (!focus.selection && !(row.found && col.found)) return undefined;
+
+        const intact = row.intact && col.intact;
+        const rowStart = intact ? row.start : row.end;
+        const colStart = intact ? col.start : col.end;
+        const rowKey = getRowKey(rows[row.end]);
+        const columnKey = columns[col.end].key;
         return {
-            rowStart: rowIndex,
-            rowEnd: rowIndex,
-            colStart: colIndex,
-            colEnd: colIndex,
-            focusRow: rowIndex,
-            focusCol: colIndex,
+            ...focus,
+            rowKey,
+            columnKey,
+            isDragging: row.found && col.found && focus.isDragging,
+            selection: {
+                rowStart,
+                rowEnd: row.end,
+                colStart,
+                colEnd: col.end,
+                rowKeyStart: getRowKey(rows[rowStart]),
+                rowKeyEnd: rowKey,
+                colKeyStart: columns[colStart].key,
+                colKeyEnd: columnKey,
+            },
         };
     }
 
@@ -626,96 +734,39 @@ export class FocusModel<R> {
     };
 
     /**
-     * Re-anchor the focus after the rows or columns moved under it.
+     * Re-anchor the focus after the rows or columns moved under it — see `place`.
      *
-     * Keys are the source of truth here: a sort reorders the same rows, so the focused cell
-     * follows its row rather than staying at an index. When the keys have gone entirely — a
-     * filter hid the row, or `setRows` replaced it — the focus falls back to the index it had,
-     * clamped into range, which is what keeps the grid usable after a filter.
+     * It never scrolls. `setRows()` keeps the scroll position, also when it moves the focused row,
+     * and so do an added row, a deleted one and a resized column. A change the *user* made to the
+     * order goes through `keepInView`.
      */
     validateFocus = (): void => {
-        const getRowKey = this.model.options.getRowKey;
-        const { rows, columns } = this.model.data;
+        const focus = this._focus;
+        if (!focus) return;
 
-        this.applyFocus((oldFocus) => {
-            if (!oldFocus) return oldFocus;
+        const waiting = this.ranges === NO_RANGES;
+        const placed = this.place(focus, waiting);
+        if (placed) this.moveFocus(placed, placed, "data");
+        else if (!waiting) this.moveFocus(undefined, undefined, "data");
+    };
 
-            const rowIndex = rows.findIndex((r) => getRowKey(r) === oldFocus.rowKey);
-            const colIndex = columns.findIndex((c) => c.key === oldFocus.columnKey);
-
-            if (rowIndex < 0 || colIndex < 0 || this.focusFromIndex) {
-                this.focusFromIndex = false;
-                if (!rows.length || !columns.length) return undefined;
-
-                const rIdx = Math.min(
-                    oldFocus.selection?.rowEnd ?? 0,
-                    rows.length - 1,
-                );
-                const cIdx = Math.min(
-                    oldFocus.selection?.colEnd ?? 0,
-                    columns.length - 1,
-                );
-                const rowKey = getRowKey(rows[rIdx]);
-                const columnKey = columns[cIdx].key;
-                return {
-                    columnKey,
-                    rowKey,
-                    isDragging: false,
-                    selection: {
-                        colStart: cIdx,
-                        colKeyStart: columnKey,
-                        rowStart: rIdx,
-                        rowKeyStart: rowKey,
-                        colEnd: cIdx,
-                        colKeyEnd: columnKey,
-                        rowEnd: rIdx,
-                        rowKeyEnd: rowKey,
-                    },
-                };
-            }
-
-            const oldSelection = oldFocus.selection;
-            if (!oldSelection) return oldFocus;
-
-            const startRowIndex = rows.findIndex(
-                (r) => getRowKey(r) === oldSelection.rowKeyStart,
-            );
-            const startColIndex = columns.findIndex(
-                (c) => c.key === oldSelection.colKeyStart,
-            );
-
-            if (
-                startRowIndex === oldSelection.rowStart &&
-                startColIndex === oldSelection.colStart &&
-                rowIndex === oldSelection.rowEnd &&
-                colIndex === oldSelection.colEnd
-            ) {
-                return oldFocus;
-            }
-
-            // The rows moved. A multi-cell selection cannot survive that meaningfully — the
-            // rows it covered are no longer adjacent — so it collapses onto the focused cell,
-            // which is followed to wherever it went.
-            if (this.model.flags.noScrollOnFocus) {
-                this.model.flags.noScrollOnFocus = false;
-            } else {
-                void this.model.renderModel?.scrollToRow(
-                    this.model.dataRowToGridRow(rowIndex),
-                    "center",
-                );
-            }
-
-            return {
-                ...oldFocus,
-                selection: {
-                    ...oldSelection,
-                    rowStart: rowIndex,
-                    colStart: colIndex,
-                    rowEnd: rowIndex,
-                    colEnd: colIndex,
-                },
-            };
-        }, "data");
+    /**
+     * Run a change of the sort, the search or a filter, and bring the focused row back into view
+     * when that moved it. After the paint, because the change may have made the content taller, and
+     * a scroll is clamped to the height that has been painted.
+     */
+    keepInView = (change: () => void): void => {
+        const rowKey = this._focus?.rowKey;
+        const before = this.ranges.focusRow;
+        change();
+        const after = this.ranges.focusRow;
+        if (before < 0 || after < 0 || after === before) return;
+        // Another row took the place of one that was filtered away.
+        if (this._focus?.rowKey !== rowKey) return;
+        this.model.renderModel?.scrollToRowAfterPaint(
+            this.model.dataRowToGridRow(after),
+            "center",
+        );
     };
 
     // -----------------------------------------------------------------------

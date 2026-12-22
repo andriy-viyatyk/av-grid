@@ -37,7 +37,7 @@
 import { isChromeColumn, isPinnedLeft, sortAsList } from "./gridUtils";
 import { GroupHeader } from "./view/GroupHeader";
 import { AVGridModel } from "./model/AVGridModel";
-import { RenderGrid, defaultRowHeight, type RenderCellFunc, type RowAlign } from "av-render-grid";
+import { RenderGrid, type RenderCellFunc, type RowAlign } from "av-render-grid";
 import { injectStyles } from "./styles/av-grid.css";
 import { renderDataCell, renderFooterCell } from "./view/DataCell";
 import { renderHeaderCell } from "./view/HeaderCell";
@@ -50,14 +50,14 @@ import {
 import { FilterBar, describeFilter } from "./view/FilterBar";
 import type { FilterChipText } from "./view/FilterBar";
 import type { AVGridOptions } from "./options";
+import { applyOptions, engineOptions, resolveOptions, type OptionTarget } from "./optionTable";
 import {
     AVGridError,
-    inferGetRowKey,
+    columnKeys,
     resolveContainer,
-    resolveOptions,
     validateColumns,
+    validateRows,
     validateSort,
-    validateTreeColumn,
 } from "./validate";
 import type {
     Alignment,
@@ -72,26 +72,8 @@ import type { GridSelection } from "./model/FocusModel";
 import type { CopyMode } from "./model/CopyPasteModel";
 import type { AVGridDataChangeEvent } from "./model/AVGridData";
 
-/** Rendered outside the viewport. Four rows absorbs a fast scroll; one column is plenty. */
-const DEFAULT_OVERSCAN_ROW = 4;
-const DEFAULT_OVERSCAN_COLUMN = 1;
-
 /** Used when the container has no height of its own. Roughly 16 rows at the default height. */
 const FALLBACK_HEIGHT = "400px";
-
-/**
- * Pick a definite height for the root.
- *
- * A virtualized grid has to measure its viewport to know what to draw, so its own height can
- * never depend on its content — that is circular, and the grid renders nothing. Filling the
- * container is right whenever the container has a height; when it does not (a bare `<div>` in
- * normal flow, which is what the minimum call is usually given) percentages resolve to zero
- * and the grid would be invisible. A pixel fallback is far better than a blank box, and the
- * host overrides it by sizing the container or passing `growToHeight`.
- */
-function resolveHeight(host: HTMLElement): string {
-    return host.clientHeight > 0 ? "100%" : FALLBACK_HEIGHT;
-}
 
 /**
  * One column, as the grid currently has it — not the `Column` the host wrote.
@@ -204,6 +186,9 @@ export class AVGrid<R = any> {
     readonly model: AVGridModel<R>;
     readonly render: RenderGrid;
 
+    private readonly host: HTMLElement;
+    /** What an option can reach — see `optionTable.ts`. */
+    private readonly optionTarget: OptionTarget<R>;
     private readonly interactions: GridInteractions<R>;
     private readonly groupHeader: GroupHeader<R>;
     private readonly dataSubscription: { unsubscribe: () => void };
@@ -213,7 +198,7 @@ export class AVGrid<R = any> {
     private destroyed = false;
     /** Warn once per grid, not once per stale call — a dead timer can fire a lot. */
     private warnedAfterDestroy = false;
-    /** The deferred re-measure the constructor schedules when the host is not laid out yet. */
+    /** The deferred re-measure of a host that is not laid out yet — see `fillHostWhenShown`. */
     private sizeCheckRaf?: number;
     /** Watches a host that was still not displayed at that re-measure, until it gets a height. */
     private sizeCheckObserver?: ResizeObserver;
@@ -296,9 +281,26 @@ export class AVGrid<R = any> {
         const host = resolveContainer(container);
         const resolved = resolveOptions<R>(options);
 
-        if (resolved.injectStyles !== false) injectStyles(host.ownerDocument);
-
+        this.host = host;
         this.model = new AVGridModel<R>(resolved);
+        this.optionTarget = {
+            model: this.model,
+            engineRowHeight: () => this.engineRowHeight(),
+            rootHeight: () => this.rootHeight(),
+            injectStyles: () => this.injectStyles(),
+            syncAffordances: () => this.syncAffordances(),
+            syncAria: () => this.syncAria(),
+            syncCellBorders: () => this.syncCellBorders(),
+            syncColumnGroups: () => this.groupHeader.markDirty(),
+            syncFilterBar: () => this.syncFilterBar(),
+            syncHighlight: () => {
+                // Turning highlighting on or off changes what is painted without changing which
+                // rows survive, so the row pipeline does not pick it up.
+                this.syncSearchHighlight();
+                this.model.syncSearchWords();
+            },
+        };
+        this.injectStyles();
 
         // With a bar, the grid renders into a flex column instead of straight into the host, so
         // that the bar can take a strip off the top and the grid the rest. The wrapper carries
@@ -308,9 +310,6 @@ export class AVGrid<R = any> {
         if (resolved.filterBar) {
             this.wrapper = host.ownerDocument.createElement("div");
             this.wrapper.className = "avg-grid-wrap";
-            if (!resolved.growToHeight) {
-                this.wrapper.style.height = resolveHeight(host);
-            }
             host.appendChild(this.wrapper);
         }
         const renderCell: RenderCellFunc = (p) =>
@@ -321,36 +320,21 @@ export class AVGrid<R = any> {
                   : renderDataCell(this.model, p);
 
         this.render = new RenderGrid(this.wrapper ?? host, {
-            name: resolved.name,
-            className: ["avg-grid", resolved.className].filter(Boolean).join(" "),
+            // Everything that follows from an option — the same answers `setOptions` gives.
+            ...engineOptions(this.optionTarget),
             // Functions, not numbers: the counts change with every sort, filter and
             // `setRows`, and reading them lazily means none of those has to re-set an option.
             rowCount: () => this.model.models.rows.rowCount,
             columnCount: () => this.model.models.columns.columnCount,
             columnWidth: this.model.models.columns.getColumnWidth,
-            rowHeight: this.engineRowHeight(),
             renderCell,
             stickyTop: 1,
             stickyLeft: this.model.data.lastIsStatusIndex + 1,
             stickyRight: this.model.data.stickyRightCount,
-            stickyBottom: resolved.footerRows?.length ?? 0,
-            overscanRow: resolved.overscanRow ?? DEFAULT_OVERSCAN_ROW,
-            overscanColumn: resolved.overscanColumn ?? DEFAULT_OVERSCAN_COLUMN,
-            fitToWidth: resolved.fitToWidth,
-            whiteSpaceY: resolved.whiteSpaceY,
-            height: resolved.growToHeight
-                ? undefined
-                : this.wrapper
-                  ? "auto"
-                  : resolveHeight(host),
-            growToHeight: resolved.growToHeight,
-            growToWidth: resolved.growToWidth,
             onScrollChange: (scroll) => this.model.options.onScrollChange?.(scroll),
         });
 
-        if (resolved.cellBorders === false) {
-            this.render.root.setAttribute("data-cell-borders", "off");
-        }
+        this.syncCellBorders();
 
         // Grid semantics on the root, cell roles in the renderers. There are deliberately no
         // row elements — that absence is what keeps a one-row scroll to a handful of node
@@ -362,39 +346,9 @@ export class AVGrid<R = any> {
 
         this.syncSearchHighlight();
 
-        // The container may simply not have been laid out yet when `create()` was called —
-        // a board or a framework mounts its DOM and constructs the grid in the same tick. In
-        // that case the fallback height was chosen against a measurement of zero; re-check
-        // once layout has happened and fill the container after all.
-        if (!resolved.growToHeight && host.clientHeight === 0) {
-            const fill = (): boolean => {
-                if (this.destroyed || host.clientHeight === 0) return false;
-                // The wrapper when there is one: it is what has the definite height, and the
-                // grid inside it is sized by the flex line rather than by its own style.
-                (this.wrapper ?? this.render.root).style.height = "100%";
-                this.render.model.checkSize();
-                return true;
-            };
-            this.sizeCheckRaf = requestAnimationFrame(() => {
-                this.sizeCheckRaf = undefined;
-                if (fill() || this.destroyed || typeof ResizeObserver === "undefined") return;
-                // Still zero a frame later: the host is not displayed at all — an inactive tab,
-                // a collapsed panel, a `display: none` ancestor. One frame is not enough there;
-                // keep watching until it gets a height, or the grid would stay at the fallback
-                // for its whole life however tall the host later becomes.
-                this.sizeCheckObserver = new ResizeObserver(() => {
-                    if (!fill() && !this.destroyed) return;
-                    this.sizeCheckObserver?.disconnect();
-                    this.sizeCheckObserver = undefined;
-                });
-                this.sizeCheckObserver.observe(host);
-            });
-        }
+        this.fillHostWhenShown();
 
-        if (resolved.filterBar && this.wrapper) {
-            this.filterBar = new FilterBar<R>({ model: this.model });
-            this.wrapper.insertBefore(this.filterBar.element, this.render.root);
-        }
+        this.syncFilterBar();
 
         // The model layer opens editors without importing the view layer; this is the seam.
         this.model.models.editing.createEditor = createDefaultEditor;
@@ -461,17 +415,9 @@ export class AVGrid<R = any> {
      * engine reuses every cell element that is still on screen.
      */
     setRows(rows: readonly R[]): void {
-        this.requireRows(rows);
+        validateRows<R>(rows, "grid.setRows([])");
         if (!this.alive("grid.setRows()")) return;
         this.model.setRows(rows);
-    }
-
-    private requireRows(rows: readonly R[]): void {
-        if (!Array.isArray(rows)) {
-            throw new AVGridError(
-                `grid.setRows(rows): rows must be an array. Pass [] to empty the grid.`,
-            );
-        }
     }
 
     getColumns(): Column<R>[] {
@@ -480,28 +426,10 @@ export class AVGrid<R = any> {
 
     setColumns(columns: Column<R>[]): void {
         if (!this.alive("grid.setColumns()")) return;
-        this.applyColumns(columns, this.model.options.rows);
-    }
-
-    /**
-     * Replace the columns and the rows together: the columns are checked, measured, sorted by and
-     * filtered by against the rows they came with, never against the ones on their way out.
-     */
-    private applyColumns(columns: Column<R>[], rows: readonly R[]): void {
-        const checked = validateColumns<R>(
-            columns,
-            rows,
-            this.knownColumnKeys(),
-            Boolean(this.model.options.externalFilter),
+        const { rows, columns: current, externalFilter } = this.model.options;
+        this.model.setColumns(
+            validateColumns<R>(columns, rows, columnKeys(current), Boolean(externalFilter)),
         );
-        // The rows first, because applying the columns is what runs the row pipeline.
-        this.model.options.rows = rows;
-        this.model.setColumns(checked);
-    }
-
-    /** The keys the grid already has — columns it has accepted once stay acceptable. */
-    private knownColumnKeys(): ReadonlySet<string> {
-        return new Set(this.model.options.columns.map((c) => String(c.key)));
     }
 
     // -----------------------------------------------------------------------
@@ -950,180 +878,20 @@ export class AVGrid<R = any> {
     // -----------------------------------------------------------------------
 
     /**
-     * Change any option after creation. Equivalent to having passed it to `create()` —
-     * validation and defaults are identical, so nothing behaves differently for having been
-     * set late.
+     * Change any option after creation. Equivalent to having passed it to `create()`: the checks
+     * and the defaults are the same ones, and every option is checked before any is applied, so a
+     * call that throws has changed nothing.
+     *
+     * An option set to `undefined` goes back to its default. What each option does is written down
+     * in one place, `optionTable.ts`.
      */
     setOptions(options: Partial<AVGridOptions<R>>): void {
         if (!this.alive("grid.setOptions()")) return;
-        if (options.rows) this.requireRows(options.rows);
 
-        // Before the columns: a `match`-less filter definition is legal only under
-        // `externalFilter`, so the flag must be current when columns are validated — and
-        // turning it *off* re-checks the columns that will be in effect, so a definition
-        // accepted without a `match` can never be left silently keeping every row.
-        let externalChanged = false;
-        if ("externalFilter" in options) {
-            const next = Boolean(options.externalFilter);
-            if (next !== Boolean(this.model.options.externalFilter)) {
-                if (!next) {
-                    validateColumns<R>(
-                        options.columns ?? this.model.options.columns,
-                        options.rows ?? this.model.options.rows,
-                        this.knownColumnKeys(),
-                    );
-                }
-                this.model.options.externalFilter = next;
-                externalChanged = true;
-            }
-        }
-        if ("externalSort" in options) {
-            const next = Boolean(options.externalSort);
-            if (next !== Boolean(this.model.options.externalSort)) {
-                this.model.options.externalSort = next;
-                externalChanged = true;
-            }
-        }
-
-        // The tree gutter and its gesture, checked against the columns as they will be after
-        // this call — before anything is applied, so a bad option leaves the grid as it was.
-        if ("treeColumn" in options || "onTreeToggle" in options) {
-            validateTreeColumn(
-                "treeColumn" in options ? options.treeColumn : this.model.options.treeColumn,
-                options.columns ?? this.model.options.columns,
-                "onTreeToggle" in options
-                    ? options.onTreeToggle
-                    : this.model.options.onTreeToggle,
-            );
-        }
-
-        // A new data set may bring its own key, and its rows are keyed as soon as they are applied.
-        if (options.getRowKey) this.model.options.getRowKey = options.getRowKey;
-
-        // Order matters: columns and rows first, because row filtering matches against them.
-        if (options.columns) {
-            this.applyColumns(options.columns, options.rows ?? this.model.options.rows);
-        } else if (options.rows) {
-            this.setRows(options.rows);
-        }
-        if ("searchString" in options) this.setSearchString(options.searchString);
-        if ("filters" in options) this.setFilters(options.filters);
-        // `multiSort` before `sort`: the arity of the incoming sort is validated against the
-        // mode it arrives with, and flipping the mode re-normalizes whatever is already held.
-        if ("multiSort" in options) {
-            this.model.options.multiSort = Boolean(options.multiSort);
-            this.model.models.sortColumn.normalizeArity();
-        }
-        if ("sort" in options) this.setSort(options.sort ?? undefined);
-
-        // Everything else is a straight assignment plus, where the engine cares, a re-set.
-        const rest: Partial<AVGridOptions<R>> = { ...options };
-        delete rest.columns;
-        delete rest.rows;
-        delete rest.searchString;
-        delete rest.filters;
-        delete rest.sort;
-        delete rest.multiSort;
-        delete rest.selected;
-        delete rest.focus;
-        delete rest.externalFilter;
-        delete rest.externalSort;
-        delete rest.initialScroll;
-
-        // An explicit `undefined` means "back to the default", not "leave it alone". That is
-        // what a host adapter sends when a prop disappears — `av-grid/react` does exactly this
-        // — and `Object.assign` below would otherwise leave the *resolved* value cleared while
-        // the engine kept the old one. So the resolver's defaults are put back by hand for the
-        // three options that carry one and are not already handled above.
-        if ("getRowKey" in rest && rest.getRowKey === undefined) {
-            rest.getRowKey = inferGetRowKey(this.model.options.rows);
-        }
-        if ("rowHeight" in rest && rest.rowHeight === undefined) {
-            rest.rowHeight = defaultRowHeight;
-        }
-        // `headerHeight` deliberately gets no such line: its default is "follow `rowHeight`",
-        // which is what an `undefined` written by `Object.assign` already means — the opposite
-        // of `rowHeight` just above, whose default is a literal.
-        Object.assign(this.model.options, rest);
-
-        // Showing or hiding the checkbox column changes what the render layer sees, which
-        // `updateColumnsData` — not `setColumns` — is what produces.
-        if ("selectColumn" in options) {
-            this.model.models.columns.updateColumnsData(this.model.options.columns);
-        }
-        if ("filterBar" in options) this.syncFilterBar();
-        // Turning highlighting on or off changes what is painted without changing which rows
-        // survive, so it is the one thing here that the row pipeline would not have picked up.
-        // Switching between the *shapes* needs neither — the attribute alone does it.
-        // `highlightString` is the same case: it adds words to mark and filters nothing, so the
-        // row pipeline never runs. `syncSearchHighlight` is a no-op for it, and harmless.
-        if ("highlightSearch" in options || "highlightString" in options) {
-            this.syncSearchHighlight();
-            this.model.syncSearchWords();
-            this.model.requestRepaint();
-        }
-        if ("selected" in options) this.setSelected(options.selected);
-        // After the rows, columns, filters and sort above: a focus carrying keys only resolves
-        // its indices against the data as it is *now*, not as it was before this call.
-        if ("focus" in options) this.setFocus(options.focus ?? undefined);
-        // An editor left open on a grid that is no longer editable would commit on its next
-        // blur, writing a value the host has just said it does not accept.
-        if (options.editable === false) this.model.models.editing.cancelEdit();
-
-        // `"key" in rest`, not `rest.key !== undefined`, for the same reason: passing the key
-        // with an `undefined` value is how a default is asked for back. The engine's own
-        // defaults are restated where they differ from this layer's — `overscanRow` is 4 here
-        // and 0 in `RenderGridModel`, which serves the bare engine.
-        if ("columnGroupRender" in rest || "columnGroupClass" in rest) {
-            this.groupHeader.markDirty();
-        }
-        if ("cellBorders" in rest) {
-            if (rest.cellBorders === false) {
-                this.render.root.setAttribute("data-cell-borders", "off");
-            } else {
-                this.render.root.removeAttribute("data-cell-borders");
-            }
-        }
-        if ("className" in rest) {
-            this.render.setOptions({
-                className: ["avg-grid", rest.className].filter(Boolean).join(" "),
-            });
-        }
-        if ("rowHeight" in rest || "headerHeight" in rest) {
-            this.render.setOptions({ rowHeight: this.engineRowHeight() });
-        }
-        if ("fitToWidth" in rest) {
-            this.render.setOptions({ fitToWidth: rest.fitToWidth ?? false });
-        }
-        if ("overscanRow" in rest) {
-            this.render.setOptions({
-                overscanRow: rest.overscanRow ?? DEFAULT_OVERSCAN_ROW,
-            });
-        }
-        if ("overscanColumn" in rest) {
-            this.render.setOptions({
-                overscanColumn: rest.overscanColumn ?? DEFAULT_OVERSCAN_COLUMN,
-            });
-        }
-        if ("whiteSpaceY" in rest) {
-            this.render.setOptions({ whiteSpaceY: rest.whiteSpaceY });
-        }
-        // The band's size is the row count; the rows themselves repaint through the
-        // `refresh()` below like any other option.
-        if ("footerRows" in rest) {
-            this.render.setOptions({
-                stickyBottom: this.model.options.footerRows?.length ?? 0,
-            });
-            this.syncAria();
-        }
-
-        // The two flags change which rows survive without changing any input the handlers
-        // above watch, so the pipeline is re-run for them explicitly. `refilterRows`, not
-        // `updateRows`: the order an editing freeze was holding steady is the one the flag
-        // has just redefined.
-        if (externalChanged) this.model.models.rows.refilterRows();
-
-        this.syncAffordances();
+        const engine = applyOptions<R>(this.optionTarget, options);
+        if (this.destroyed) return;
+        if (Object.keys(engine).length) this.render.setOptions(engine);
+        if ("height" in engine) this.fillHostWhenShown();
         this.refresh();
     }
 
@@ -1317,12 +1085,7 @@ export class AVGrid<R = any> {
         this.model.flags.contextMenu?.close();
         this.destroyed = true;
 
-        if (this.sizeCheckRaf !== undefined) {
-            cancelAnimationFrame(this.sizeCheckRaf);
-            this.sizeCheckRaf = undefined;
-        }
-        this.sizeCheckObserver?.disconnect();
-        this.sizeCheckObserver = undefined;
+        this.stopWatchingHost();
 
         this.dataSubscription.unsubscribe();
         this.groupHeader.destroy();
@@ -1365,27 +1128,92 @@ export class AVGrid<R = any> {
     // Internals
     // -----------------------------------------------------------------------
 
+    private injectStyles(): void {
+        if (this.model.options.injectStyles !== false) injectStyles(this.host.ownerDocument);
+    }
+
     /**
-     * The status columns are pinned left, and how many there are is derived from the column
-     * set — so a column change can move the sticky boundary. This is the one engine option
-     * the models cannot express as a lazily-read function, because the engine compares it in
-     * `inputChanged()`.
-     */
-    /**
-     * Create or remove the add-row and add-column buttons to match the options.
+     * Give the grid a definite height, and return the engine's share of it. `undefined` lets the
+     * content decide, up to `growToHeight`.
      *
-     * They are overlays rather than cells — `RenderGrid.addOverlay` explains why that is safe —
-     * and they carry no listener of their own: the click is resolved from the root like every
-     * other, so there is one teardown and no element with a handler bound to it.
-     */
-    /**
-     * Add or remove the built-in filter bar to match the option.
+     * A virtualized grid has to measure its viewport to know what to draw, so its own height can
+     * never depend on its content — that is circular, and the grid renders nothing. Filling the
+     * container is right whenever the container has a height; when it does not (a bare `<div>` in
+     * normal flow, which is what the minimum call is usually given) percentages resolve to zero
+     * and the grid would be invisible. A pixel fallback is far better than a blank box, and the
+     * host overrides it by sizing the container or passing `growToHeight`.
      *
-     * Only inside the wrapper the constructor made: turning the bar *on* later would mean
-     * re-parenting a live grid — moving a scrolled, focused, possibly mid-edit element into a
-     * new box — to save a call to `AVGrid.createFilterBar()`, which does the same job without
-     * touching the grid at all.
+     * With a wrapper it is the wrapper that has the height, and the flex line sizes the grid in it.
      */
+    private rootHeight(): string | undefined {
+        const height = this.model.options.growToHeight
+            ? undefined
+            : this.hostHasHeight()
+              ? "100%"
+              : FALLBACK_HEIGHT;
+        if (!this.wrapper) return height;
+        this.wrapper.style.height = height ?? "";
+        return height && "auto";
+    }
+
+    /** Is the container high by itself? A grid that is in it already must not answer for it. */
+    private hostHasHeight(): boolean {
+        const own = this.wrapper ?? this.render?.root;
+        const height = own?.style.height;
+        if (own) own.style.height = "0px";
+        const has = this.host.clientHeight > 0;
+        if (own) own.style.height = height ?? "";
+        return has;
+    }
+
+    /**
+     * The container may simply not have been laid out yet — a board or a framework mounts its DOM
+     * and constructs the grid in the same tick. In that case the fallback height was chosen
+     * against a measurement of zero; re-check once layout has happened and fill the container
+     * after all.
+     */
+    private fillHostWhenShown(): void {
+        this.stopWatchingHost();
+        const { host } = this;
+        if (this.model.options.growToHeight || host.clientHeight > 0) return;
+
+        const fill = (): boolean => {
+            if (host.clientHeight === 0) return false;
+            // The wrapper when there is one: it is what has the definite height, and the
+            // grid inside it is sized by the flex line rather than by its own style.
+            (this.wrapper ?? this.render.root).style.height = "100%";
+            this.render.model.checkSize();
+            return true;
+        };
+        this.sizeCheckRaf = requestAnimationFrame(() => {
+            this.sizeCheckRaf = undefined;
+            if (fill() || typeof ResizeObserver === "undefined") return;
+            // Still zero a frame later: the host is not displayed at all — an inactive tab,
+            // a collapsed panel, a `display: none` ancestor. One frame is not enough there;
+            // keep watching until it gets a height, or the grid would stay at the fallback
+            // for its whole life however tall the host later becomes.
+            this.sizeCheckObserver = new ResizeObserver(() => {
+                if (fill()) this.stopWatchingHost();
+            });
+            this.sizeCheckObserver.observe(host);
+        });
+    }
+
+    private stopWatchingHost(): void {
+        if (this.sizeCheckRaf !== undefined) cancelAnimationFrame(this.sizeCheckRaf);
+        this.sizeCheckRaf = undefined;
+        this.sizeCheckObserver?.disconnect();
+        this.sizeCheckObserver = undefined;
+    }
+
+    private syncCellBorders(): void {
+        if (this.model.options.cellBorders === false) {
+            this.render.root.setAttribute("data-cell-borders", "off");
+        } else {
+            this.render.root.removeAttribute("data-cell-borders");
+        }
+    }
+
     /**
      * Put the chosen highlight shape on the root, where the stylesheet reads it.
      *
@@ -1402,6 +1230,14 @@ export class AVGrid<R = any> {
         }
     }
 
+    /**
+     * Add or remove the built-in filter bar to match the option.
+     *
+     * Only inside the wrapper the constructor made: turning the bar *on* later would mean
+     * re-parenting a live grid — moving a scrolled, focused, possibly mid-edit element into a
+     * new box — to save a call to `AVGrid.createFilterBar()`, which does the same job without
+     * touching the grid at all.
+     */
     private syncFilterBar(): void {
         const wanted = Boolean(this.model.options.filterBar);
         if (wanted === Boolean(this.filterBar)) return;
@@ -1450,6 +1286,13 @@ export class AVGrid<R = any> {
         }
     }
 
+    /**
+     * Create or remove the add-row and add-column buttons to match the options.
+     *
+     * They are overlays rather than cells — `RenderGrid.addOverlay` explains why that is safe —
+     * and they carry no listener of their own: the click is resolved from the root like every
+     * other, so there is one teardown and no element with a handler bound to it.
+     */
     private syncAffordances(): void {
         const doc = this.render.root.ownerDocument;
         const { canAddRows, canAddColumns, addRowLabel, rowNoun } =
@@ -1534,6 +1377,8 @@ export class AVGrid<R = any> {
     private onDataChange = (e: AVGridDataChangeEvent): void => {
         if (this.destroyed) return;
         if (e.rows || e.columns) this.syncAria();
+        // How many columns are pinned follows from the column set. It is the one engine input the
+        // models cannot hand over as a lazily read function, because the engine compares it.
         if (e.lastIsStatusIndex) {
             this.render.setOptions({
                 stickyLeft: this.model.data.lastIsStatusIndex + 1,

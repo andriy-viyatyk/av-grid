@@ -99,8 +99,9 @@ export interface AVGridOptions<R = any> {
      * which is what makes it usable as a controlled value.
      *
      * `selection` may be left off for a single focused cell. Keys alone are enough — the
-     * indices are resolved from them — which is what makes a focus restored from storage land
-     * on the right row after a sort.
+     * indices are resolved from them, and where the two disagree the key wins — which is what
+     * makes a focus restored from storage land on the right row after a sort. With no rows yet it
+     * waits for them.
      *
      * **`isDragging` is ignored here.** It belongs to the pointer, not to the host: a value
      * echoed back arrives one event after the release that ended the drag, and a value restored
@@ -281,7 +282,11 @@ export interface AVGridOptions<R = any> {
      * relationship `rowHeight` had. Footer rows keep `rowHeight`.
      */
     headerHeight?: number | undefined;
-    /** Stretch the columns to fill the width, instead of scrolling horizontally. */
+    /**
+     * Keep the grid as wide as its host: no slack after the last column, and no sideways scrolling
+     * while the columns fit. Fixed widths are not stretched. To fill the width, give a column a
+     * percentage, usually `width: "100%"`, which works without this option too.
+     */
     fitToWidth?: boolean | undefined;
     /** Draw the static cell borders. Default `true`; `false` gives a borderless list look. */
     cellBorders?: boolean | undefined;
@@ -520,7 +525,8 @@ export interface AVGridOptions<R = any> {
      * ```
      *
      * Passing this is the consent to write — nothing is stored otherwise. Stored filters take
-     * precedence over `filters` above, which stays the default for a first visit.
+     * precedence over `filters` above, which stays the default for a first visit. They are read at
+     * `create()`; given to `setOptions()`, this says where the next change is stored.
      */
     persistFilters?: PersistFiltersOptions | undefined;
     /**
@@ -684,7 +690,7 @@ export interface AVGridOptions<R = any> {
      * current ones is not a change, so an echo cannot loop.
      */
     onColumnsChange?: ((columns: Column<R>[]) => void) | undefined;
-    /** Initial viewport offset, applied after the first measured paint. */
+    /** Initial viewport offset, applied after the first measured paint. Read at `create()` alone. */
     initialScroll?: { top: number; left: number } | undefined;
     /** Called after scroll events that the visible grid acts on. */
     onScrollChange?: ((scroll: { scrollTop: number; scrollLeft: number }) => void) | undefined;

@@ -8,7 +8,7 @@ import {
     reviveFilters,
     writeStoredFilters,
 } from "./FiltersModel";
-import { resolveOptions } from "../validate";
+import { resolveOptions } from "../optionTable";
 import type { AVGridOptions } from "../options";
 import type { DisplayOption, Filter, FilterStorage } from "../types";
 

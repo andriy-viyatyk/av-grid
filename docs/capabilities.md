@@ -109,7 +109,13 @@ made from being the narrowest thing on screen at the moment it most needs room.
 
 A percentage width (`width: "35%"`) is measured against what is left after the fixed columns and
 the vertical scrollbar, and re-resolves on every resize. One is enough to fit the grid to its
-container — `fitToWidth` is only for stretching a set of columns that are all fixed widths.
+container. It is never less than 20 px: with fixed columns that fill the viewport by themselves, a
+`"50%"` column used to get **0 px**, and now the grid scrolls sideways to it.
+
+`fitToWidth` drops the trailing slack and the sideways scrolling, and stretches nothing: two columns of
+150 px in a viewport of 600 stay 150 px. When the columns do not fit after all, the viewport scrolls
+again; it was `overflow-x: hidden` before, so the wheel and the trackpad could not reach the columns
+past the edge, only the thumb.
 
 That was not always true: `calcInnerSize` adds 20 px of slack past the last column so it can scroll
 clear of the edge, and dropped it only under `fitToWidth` — so a percentage column got a perfect
@@ -797,8 +803,9 @@ cell still **0 childList mutations / 2 attribute writes per cell / 0.2 ms**.
 
 ## A shell whose layout can change
 
-`height`, `growToHeight`, `growToWidth` and `fitToWidth` are applied by `setOptions`, not only at
-construction. A host whose layout changes after the grid exists — an autocomplete popup that resizes
+`height`, `growToHeight`, `growToWidth` and `fitToWidth` are applied by the engine's `setOptions`, not
+only at construction, and `AVGrid.setOptions` hands them on: with `growToHeight: undefined` the grid
+measures its host again, without itself in it, and fills it or falls back to 400 px as at `create()`. A host whose layout changes after the grid exists — an autocomplete popup that resizes
 as its filtered list grows, a panel the user drags — gets a shell that follows.
 
 Before, these four were read once and never again, and there was no supported way to change them: a

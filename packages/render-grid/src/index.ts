@@ -57,6 +57,7 @@ export {
     calcScrollOffsetY,
     renderInfoInitialState,
     whiteSpace,
+    minColumnWidth,
     getLength,
     getStarts,
 } from "./render/renderInfo";

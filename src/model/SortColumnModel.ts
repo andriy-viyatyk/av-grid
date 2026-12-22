@@ -105,9 +105,14 @@ export class SortColumnModel<R> {
             : (sort as SortColumn | undefined);
     }
 
-    /** Re-normalize the stored arity after a `setOptions({ multiSort })` flip. */
+    /**
+     * Re-normalize the stored arity after a `setOptions({ multiSort })` flip. The comparator with
+     * it: a single sort is turned round by `RowsModel` when it descends, a list has its directions
+     * inside, and one read as the other would sort the wrong way.
+     */
     normalizeArity = (): void => {
         this.store(this.sortList);
+        this.updateRowCompare();
     };
 
     /** Store arity-correct: never an empty array, never an array in single mode. */
@@ -120,6 +125,20 @@ export class SortColumnModel<R> {
     };
 
     private sortChanged = (): void => {
+        this.model.models.focus.keepInView(this.applySort);
+
+        try {
+            this.model.options.onSortChange?.(this.reported);
+        } finally {
+            // The header cell of every column shows a sort indicator, so the whole header row is
+            // dirty — one row, not the viewport.
+            this.model.update({ rows: [0] });
+            // A new sort ends a held order, and the row being edited may be filtered away by that.
+            this.model.models.editing.settle();
+        }
+    };
+
+    private applySort = (): void => {
         const before = this.model.data.rowCompare;
         const beforeSortValue = this.model.data.sortValue;
         this.updateRowCompare();
@@ -143,16 +162,6 @@ export class SortColumnModel<R> {
             // `refilterRows`, not `updateRows`: an order frozen by an edit is the one this
             // direction has just replaced, and `updateRows` would keep it.
             this.model.models.rows.refilterRows();
-        }
-
-        try {
-            this.model.options.onSortChange?.(this.reported);
-        } finally {
-            // The header cell of every column shows a sort indicator, so the whole header row is
-            // dirty — one row, not the viewport.
-            this.model.update({ rows: [0] });
-            // A new sort ends a held order, and the row being edited may be filtered away by that.
-            this.model.models.editing.settle();
         }
     };
 

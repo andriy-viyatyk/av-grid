@@ -147,7 +147,9 @@ ready to translate into a query.
 `focus` is worth a word, because it is the newest of the four and the one people reach for when
 restoring a session: pass it **keys only** — `{ rowKey, columnKey, isDragging: false }` — and the
 grid resolves the indices against the rows as they are now, so a restored focus lands on the right
-row even after a sort. Add `selection` to restore a whole range. A focus passed on the first render
+row even after a sort. When the rows are still loading it waits for them; give `getRowKey` then,
+because an empty array says nothing about which property is the key. Add `selection` to restore a whole
+range. A focus passed on the first render
 is applied without reporting itself back, so mounting does not fire `onFocusChange`.
 
 ---
@@ -161,6 +163,13 @@ Everything the wrapper does on a commit is one of these three.
 | 1 | `rows` | A new array reference → `grid.setRows(rows)`. Scroll position is kept and no cell element is torn down. Same reference → nothing at all. An open editor stays open and follows its row by key; if the new array lacks the row, the edit is cancelled and `onInvalidEdit` gets the text with a `reason`. |
 | 2 | The callbacks | **Never diffed, never re-sent.** One stable proxy per callback is installed at `create()` and forwards to whatever the prop holds *now*, return value included. |
 | 3 | Everything else | `Object.is` against the previous commit. One `setOptions()` per commit, carrying only the keys that changed. A prop that **disappeared** is sent as `undefined`, which resets that option to its default. |
+
+**A prop the grid refuses is logged and skipped.** `setOptions()` throws on a wrong value, and thrown
+from an effect that would unmount the page around the grid. So on an update the wrapper writes the error
+to the console, once, leaves that prop out, and sends the rest. The grid keeps the value it had. The
+prop is tried again with every later change, so a `sort` that arrives one render before its column is
+applied when the column comes. The same goes for `rows={undefined}` while data loads: the grid keeps
+the rows it has. A wrong value on the **first** render still throws, because there is no grid to keep.
 
 So this component may be re-rendered as often as React likes, with inline arrow callbacks
 re-created every time, and the grid receives **zero** calls:

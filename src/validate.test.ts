@@ -3,10 +3,10 @@ import {
     AVGridError,
     inferColumns,
     inferGetRowKey,
-    resolveOptions,
     validateColumns,
     validateSort,
 } from "./validate";
+import { resolveOptions } from "./optionTable";
 
 const people = [
     { id: 1, firstName: "Ada", active: true, score: 10 },

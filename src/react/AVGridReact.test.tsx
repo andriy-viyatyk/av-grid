@@ -884,3 +884,210 @@ describe("changes that used to unmount the page", () => {
         expect(renders).toBeLessThan(5);
     });
 });
+
+// ===========================================================================================
+// Refused props
+// ===========================================================================================
+
+describe("a prop the grid refuses on an update", () => {
+    it("is logged and skipped, and the rest of the commit arrives", () => {
+        const made = spyOnCreate();
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        const view = render(<AVGridReact<Row> rows={rows} columns={columns} rowHeight={24} />);
+        const grid = made.at(-1)!;
+
+        view.rerender(
+            <AVGridReact<Row>
+                rows={rows.slice(1)}
+                columns={columns}
+                rowHeight={-5}
+                sort={{ key: "nmae", direction: "asc" }}
+                searchString="a"
+            />,
+        );
+
+        expect(view.container.querySelector(".avg-grid")).not.toBeNull();
+        expect(grid.getState()).toMatchObject({
+            destroyed: false,
+            sourceRowCount: 2,
+            rowHeight: 24,
+            searchString: "a",
+        });
+        expect(grid.getSort()).toBeUndefined();
+        const logged = error.mock.calls.map(([text]) => text as string);
+        expect(logged).toHaveLength(2);
+        expect(logged.join()).toMatch(/`sort`.*Unknown column "nmae".*`rowHeight`.*-5/);
+    });
+
+    it("is tried again with the next change, and logged once", () => {
+        const made = spyOnCreate();
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        const sort: SortColumn = { key: "score", direction: "desc" };
+        const nameOnly = columns.slice(0, 1);
+        const view = render(<AVGridReact<Row> rows={rows} columns={nameOnly} />);
+        const grid = made.at(-1)!;
+
+        // The sort arrives a render before its column does.
+        view.rerender(<AVGridReact<Row> rows={rows} columns={nameOnly} sort={sort} />);
+        view.rerender(<AVGridReact<Row> rows={[...rows]} columns={nameOnly} sort={sort} />);
+        expect(grid.getSort()).toBeUndefined();
+
+        view.rerender(<AVGridReact<Row> rows={rows} columns={columns} sort={sort} />);
+        expect(grid.getSort()).toEqual(sort);
+        expect(grid.getVisibleRows().map((r) => r.score)).toEqual([8, 5, 3]);
+        expect(error).toHaveBeenCalledTimes(1);
+    });
+
+    it("rows that are not there for a render: the grid keeps the ones it has", () => {
+        const made = spyOnCreate();
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        const view = render(<AVGridReact<Row> rows={rows} columns={columns} />);
+        const grid = made.at(-1)!;
+
+        view.rerender(<AVGridReact<Row> rows={undefined as any} columns={columns} />);
+        expect(grid.getRows()).toBe(rows);
+        expect(error).toHaveBeenCalledTimes(1);
+
+        const next = rows.slice(0, 1);
+        view.rerender(<AVGridReact<Row> rows={next} columns={columns} />);
+        expect(grid.getRows()).toBe(next);
+        expect(error).toHaveBeenCalledTimes(1);
+    });
+
+    it("goes back to the default when it is removed", () => {
+        const made = spyOnCreate();
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const view = render(<AVGridReact<Row> rows={rows} columns={columns} rowHeight={30} />);
+        view.rerender(<AVGridReact<Row> rows={rows} columns={columns} rowHeight={0} />);
+        expect(made.at(-1)!.getState().rowHeight).toBe(30);
+        view.rerender(<AVGridReact<Row> rows={rows} columns={columns} />);
+        expect(made.at(-1)!.getState().rowHeight).toBe(24);
+    });
+
+    it("an error of the host's own is not swallowed", () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const onVisibleRowsChange = () => {
+            throw new Error("the host's");
+        };
+        const view = render(
+            <AVGridReact<Row> rows={rows} columns={columns} onVisibleRowsChange={onVisibleRowsChange} />,
+        );
+        expect(() =>
+            view.rerender(
+                <AVGridReact<Row>
+                    rows={rows}
+                    columns={columns}
+                    searchString="Ada"
+                    onVisibleRowsChange={onVisibleRowsChange}
+                />,
+            ),
+        ).toThrow("the host's");
+    });
+});
+
+// ===========================================================================================
+// Things that happen at once
+// ===========================================================================================
+
+describe("overlaps", () => {
+    it("every piece of state held by React at once: a data set swap settles", () => {
+        const made = spyOnCreate();
+        let renders = 0;
+        let swap: () => void = () => {};
+        const cities = [
+            { id: 1, city: "Rome" },
+            { id: 2, city: "Oslo" },
+        ];
+
+        function Host() {
+            renders++;
+            const [data, setData] = useState<any[]>(rows);
+            const [cols, setCols] = useState<Column<any>[]>(columns);
+            const [sort, setSort] = useState<any>({ key: "name", direction: "asc" });
+            const [filters, setFilters] = useState<Filter[]>([]);
+            const [selected, setSelected] = useState<string[]>(["2"]);
+            const [focus, setFocus] = useState<CellFocus<any> | undefined>({
+                rowKey: "2",
+                columnKey: "name",
+                isDragging: false,
+            });
+            swap = () => {
+                setData(cities);
+                setCols([{ key: "city" }]);
+                setSort({ key: "city", direction: "asc" });
+                setFilters([]);
+                setSelected(["1"]);
+                setFocus({ rowKey: "1", columnKey: "city", isDragging: false });
+            };
+            return (
+                <AVGridReact<any>
+                    rows={data}
+                    columns={cols}
+                    sort={sort}
+                    filters={filters}
+                    selected={selected}
+                    focus={focus}
+                    onColumnsChange={setCols}
+                    onSortChange={setSort}
+                    onFiltersChange={setFilters}
+                    onSelectionChange={setSelected}
+                    onFocusChange={setFocus}
+                />
+            );
+        }
+
+        render(<Host />);
+        const grid = made.at(-1)! as AVGrid<any>;
+        act(() => swap());
+
+        expect(grid.getVisibleRows().map((r) => r.city)).toEqual(["Oslo", "Rome"]);
+        expect(grid.getSelected()).toEqual(["1"]);
+        expect(grid.getSelection()!.rows).toEqual([{ id: 1, city: "Rome" }]);
+        expect(grid.getSelection()!.focusRow).toBe(1);
+        expect(renders).toBeLessThan(8);
+    });
+
+    it("a focus restored before the rows are loaded lands when they are", () => {
+        const made = spyOnCreate();
+        const focus: CellFocus<Row> = { rowKey: "3", columnKey: "score", isDragging: false };
+        // With a key of its own: there is nothing to infer one from yet.
+        const props = { columns, focus, getRowKey: (r: Row) => String(r.id) };
+        const view = render(<AVGridReact<Row> rows={[]} {...props} />);
+        view.rerender(<AVGridReact<Row> rows={rows} {...props} />);
+        expect(made.at(-1)!.getSelection()!.rows).toEqual([rows[2]]);
+    });
+
+    it("new rows while an editor is open: it stays, and the value goes into its row", async () => {
+        const made = spyOnCreate();
+        const onEdit = vi.fn();
+        const props = { columns, editable: true, onEdit };
+        const view = render(<AVGridReact<Row> rows={rows} {...props} />);
+        const grid = made.at(-1)!;
+        grid.focusCell(1, 0);
+        act(() => grid.startEdit(1, 0));
+        await settle();
+
+        const next = [{ id: 9, name: "New", score: 0 }, ...rows.map((r) => ({ ...r }))];
+        view.rerender(<AVGridReact<Row> rows={next} {...props} />);
+        expect(grid.isEditing()).toBe(true);
+        const input = view.container.querySelector("input")!;
+        input.value = "Alan T.";
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        act(() => grid.commitEdit());
+
+        expect(onEdit).toHaveBeenCalledTimes(1);
+        expect(next.map((r) => r.name)).toEqual(["New", "Ada", "Alan T.", "Grace"]);
+    });
+
+    it("columns and growToHeight taken away again go back to what the grid does by itself", () => {
+        const made = spyOnCreate();
+        const view = render(
+            <AVGridReact<Row> rows={rows} columns={columns} growToHeight="200px" name="one" />,
+        );
+        const grid = made.at(-1)!;
+        view.rerender(<AVGridReact<Row> rows={rows} />);
+        expect(grid.getColumns().map((c) => c.key)).toEqual(["id", "name", "score"]);
+        expect(grid.element.style.maxHeight).toBe("unset");
+        expect(grid.element.hasAttribute("data-name")).toBe(false);
+    });
+});

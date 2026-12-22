@@ -87,8 +87,29 @@ describe("buildLengthArray", () => {
         expect(res.reduce((a, b) => a + b, 0)).toBe(100);
     });
 
-    it("fits fixed widths to the available length when fitToLength is set", () => {
+    it("leaves fixed widths as they are, also when fitToLength is set", () => {
         expect(buildLengthArray(2, () => 100, true, 500)).toEqual([100, 100]);
+    });
+
+    it("gives a percentage its minimum when the fixed widths leave nothing", () => {
+        const widths = (i: number) => (i < 2 ? 300 : ("50%" as const));
+        expect(buildLengthArray(4, widths, false, 500)).toEqual([300, 300, 20, 20]);
+        expect(buildLengthArray(4, widths, false, 600)).toEqual([300, 300, 20, 20]);
+    });
+
+    it("takes a minimum out of the other percentages, whatever the order", () => {
+        const widths = (...w: Array<`${number}%`>) => (i: number) => w[i];
+        expect(buildLengthArray(2, widths("1%", "99%"), false, 200)).toEqual([20, 180]);
+        expect(buildLengthArray(2, widths("99%", "1%"), false, 200)).toEqual([180, 20]);
+        // The second pass: 6% of what the first minimum leaves is under it too.
+        expect(buildLengthArray(3, widths("1%", "10%", "89%"), false, 210)).toEqual([
+            20, 20, 170,
+        ]);
+        expect(buildLengthArray(2, widths("0%", "0%"), false, 200)).toEqual([20, 20]);
+    });
+
+    it("resolves percentages to nothing while there is no viewport", () => {
+        expect(buildLengthArray(2, (i) => (i ? "100%" : 30), false, 0)).toEqual([30, 0]);
     });
 });
 
@@ -616,5 +637,25 @@ describe("scroll offsets", () => {
 
     it("leaves the horizontal offset alone when the column is visible", () => {
         expect(calcScrollOffsetX(2, info, { x: 0, y: 0 }).x).toBe(0);
+    });
+
+    it("does not move for a pinned column or row, which is in view at every offset", () => {
+        const pinned = calcRenderInfo(
+            renderInfoInitialState,
+            makeInput({ stickyTop: 1, stickyLeft: 2, stickyRight: 1, stickyBottom: 1 }),
+        );
+        const at = { x: 130, y: 700 };
+        const { columnCount, rowCount } = pinned.input;
+        for (const col of [0, 1, columnCount - 1]) {
+            expect(calcScrollOffsetX(col, pinned, at)).toEqual(at);
+        }
+        for (const row of [0, rowCount - 1]) {
+            expect(calcScrollOffsetY(row, pinned, at)).toEqual(at);
+        }
+        // Asked for by name, an edge is still an edge.
+        expect(calcScrollOffsetY(0, pinned, at, "top").y).toBeLessThanOrEqual(0);
+        // Beside a band, a column still scrolls clear of it.
+        expect(calcScrollOffsetX(2, pinned, at).x).toBe(0);
+        expect(calcScrollOffsetX(columnCount - 2, pinned, { x: 0, y: 0 }).x).toBeGreaterThan(0);
     });
 });

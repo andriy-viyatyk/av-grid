@@ -18,11 +18,11 @@
  *    misspelled costs far more than a thrown error.
  */
 
+import { defaultRowHeight } from "av-render-grid";
 import { detectColumnWidth, widthForValues } from "./column-width";
 import { columnDisplayValue, valueLabel } from "./cellValue";
 import { gatherByGroup, isChromeColumn, isPinnedLeft, isValuelessOption } from "./gridUtils";
 import { isTextFilterOp, textFilterOpNeedsText, TEXT_FILTER_OPS } from "./textFilterOps";
-import type { AVGridOptions, ResolvedOptions } from "./options";
 import type {
     AnyFilter,
     Column,
@@ -32,6 +32,7 @@ import type {
     PersistFiltersOptions,
     SortColumn,
     TextFilterValue,
+    TreeColumnOptions,
 } from "./types";
 
 /** Rows scanned when inferring columns and widths. Enough to be representative, not enough to cost. */
@@ -39,6 +40,8 @@ const INFERENCE_SAMPLE = 50;
 
 export class AVGridError extends Error {
     override readonly name = "AVGridError";
+    /** The option that was refused, when `create()` or `setOptions()` refused one. */
+    option?: string;
 }
 
 function fail(message: string): never {
@@ -49,7 +52,7 @@ function describe(value: unknown): string {
     if (value === null) return "null";
     if (value === undefined) return "undefined";
     if (Array.isArray(value)) return `an array of ${value.length}`;
-    return `a ${typeof value}`;
+    return `${typeof value === "object" ? "an" : "a"} ${typeof value}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -408,6 +411,11 @@ function anyRowHasKey(rows: readonly any[], key: string, from: number): boolean 
         if (row && typeof row === "object" && key in row) return true;
     }
     return false;
+}
+
+/** Columns the grid has accepted once stay acceptable — the `exemptKeys` of a grid that is live. */
+export function columnKeys<R>(columns: readonly Column<R>[]): ReadonlySet<string> {
+    return new Set(columns.map((c) => String(c.key)));
 }
 
 export function validateColumns<R>(
@@ -939,32 +947,15 @@ function normalizeTextValue(value: unknown, index: number): TextFilterValue | un
     return text.length ? ({ op, text } as TextFilterValue) : undefined;
 }
 
-/**
- * Check every option, fill in every default, and return the resolved form the models use.
- *
- * Called from `create()` and again from `setOptions()`, so a bad value passed later fails the
- * same way as a bad value passed up front.
- */
-/**
- * `treeColumn` names a data column and carries three functions; `onTreeToggle`, when given, is a
- * function. Run at `create()` and again by `setOptions()` whenever either arrives, against the
- * columns as they will be after the call.
- */
+/** `treeColumn` names a data column and carries three functions of the row. */
 export function validateTreeColumn<R>(
     tree: unknown,
     columns: readonly Column<R>[],
-    onTreeToggle: unknown,
-): void {
+): TreeColumnOptions<R> | undefined {
     const example =
         `For example: treeColumn: { key: "name", depth: (r) => r.depth, ` +
         `hasChildren: (r) => r.children > 0, expanded: (r) => open[r.id] }.`;
-    if (onTreeToggle !== undefined && typeof onTreeToggle !== "function") {
-        fail(
-            `\`onTreeToggle\` must be a function (row, expanded) => void, but was ${describe(onTreeToggle)}. ` +
-                `Omit it for a static tree with no expand / collapse gesture.`,
-        );
-    }
-    if (tree === undefined) return;
+    if (tree === undefined) return undefined;
     if (!tree || typeof tree !== "object") {
         fail(`\`treeColumn\` must be an object, but was ${describe(tree)}. ${example}`);
     }
@@ -1015,111 +1006,132 @@ export function validateTreeColumn<R>(
     if (t.path !== undefined && typeof t.path !== "function") {
         fail(`\`treeColumn.path\` must be a function of the row returning the text to copy, but was ${describe(t.path)}.`);
     }
+    return tree as TreeColumnOptions<R>;
 }
 
-export function resolveOptions<R>(options: unknown): ResolvedOptions<R> {
+// ---------------------------------------------------------------------------
+// The other options, one check each. `optionTable.ts` says when they run.
+//
+// Each returns the value it was given, typed, and lets `undefined` through: what that means is the
+// table's business.
+// ---------------------------------------------------------------------------
+
+export function requireOptions(options: unknown): void {
     if (!options || typeof options !== "object") {
         fail(
             `AVGrid.create(container, options): options is required and must be an object, but was ${describe(options)}. ` +
                 `The minimum call is AVGrid.create(el, { rows: [{ id: 1, name: "Ada" }] }).`,
         );
     }
+}
 
-    const o = options as AVGridOptions<R>;
-
-    if (!Array.isArray(o.rows)) {
+/** The one option there is no default for. */
+export function validateRows<R>(
+    rows: unknown,
+    emptyCall = "AVGrid.create(el, { rows: [] })",
+): readonly R[] {
+    if (!Array.isArray(rows)) {
         fail(
-            `\`rows\` must be an array, but was ${describe(o.rows)}. ` +
-                `Pass an empty array to render an empty grid: AVGrid.create(el, { rows: [] }).`,
+            `\`rows\` must be an array, but was ${describe(rows)}. ` +
+                `Pass an empty array for an empty grid: ${emptyCall}.`,
         );
     }
+    return rows;
+}
 
-    if (o.footerRows !== undefined && !Array.isArray(o.footerRows)) {
+/** The columns the host gave, checked, or the ones the rows suggest. */
+export function resolveColumns<R>(
+    columns: unknown,
+    rows: readonly R[],
+    exemptKeys?: ReadonlySet<string>,
+    matchOptional?: boolean,
+): Column<R>[] {
+    if (columns === undefined) return inferColumns<R>(rows);
+    // Same-group columns are gathered together up front, so the model is built on the normalized
+    // order — `ColumnsModel.setColumns` does the same for later sets.
+    return gatherByGroup(validateColumns<R>(columns, rows, exemptKeys, matchOptional));
+}
+
+export function validateGetRowKey<R>(getRowKey: unknown): ((row: R) => string) | undefined {
+    if (getRowKey !== undefined && typeof getRowKey !== "function") {
         fail(
-            `\`footerRows\` must be an array of rows, but was ${describe(o.footerRows)}. ` +
+            `\`getRowKey\` must be a function taking a row and returning a string, but was ${describe(getRowKey)}. ` +
+                `For example: getRowKey: (row) => String(row.id). Omit it to infer one.`,
+        );
+    }
+    return getRowKey as ((row: R) => string) | undefined;
+}
+
+export function validateFooterRows<R>(footerRows: unknown): readonly R[] | undefined {
+    if (footerRows !== undefined && !Array.isArray(footerRows)) {
+        fail(
+            `\`footerRows\` must be an array of rows, but was ${describe(footerRows)}. ` +
                 `For example: footerRows: [{ label: "Total", spend: 4812500 }]. ` +
                 `Omit it for no footer.`,
         );
     }
+    return footerRows;
+}
 
-    if (o.rowHeight !== undefined) {
-        if (typeof o.rowHeight !== "number" || !(o.rowHeight > 0)) {
-            fail(
-                `\`rowHeight\` must be a positive number of pixels, but was ${describe(o.rowHeight)}. ` +
-                    `Omit it for the default of 24.`,
-            );
-        }
-    }
-
-    if (o.headerHeight !== undefined) {
-        if (typeof o.headerHeight !== "number" || !(o.headerHeight > 0)) {
-            fail(
-                `\`headerHeight\` must be a positive number of pixels, but was ${describe(o.headerHeight)}. ` +
-                    `Omit it to follow \`rowHeight\`.`,
-            );
-        }
-    }
-
-    if (o.getRowKey !== undefined && typeof o.getRowKey !== "function") {
+export function validateHeight(
+    option: "rowHeight" | "headerHeight",
+    height: unknown,
+): number | undefined {
+    if (height === undefined) return undefined;
+    if (typeof height !== "number" || !(height > 0)) {
         fail(
-            `\`getRowKey\` must be a function taking a row and returning a string, but was ${describe(o.getRowKey)}. ` +
-                `For example: getRowKey: (row) => String(row.id). Omit it to infer one.`,
+            `\`${option}\` must be a positive number of pixels, but was ` +
+                `${typeof height === "number" ? height : describe(height)}. ` +
+                (option === "rowHeight"
+                    ? `Omit it for the default of ${defaultRowHeight}.`
+                    : `Omit it to follow \`rowHeight\`.`),
         );
     }
+    return height;
+}
 
-    // The commonest way to get this wrong is to pass row *objects*, or indices, because
-    // "selected rows" sounds like it means rows. It means what `getRowKey` returns.
-    if (o.selected !== undefined) {
-        if (!Array.isArray(o.selected)) {
-            fail(
-                `\`selected\` must be an array of row keys, but was ${describe(o.selected)}. ` +
-                    `For example: selected: rows.slice(0, 3).map(getRowKey).`,
-            );
-        }
-        const bad = o.selected.find((k) => typeof k !== "string");
-        if (bad !== undefined) {
-            fail(
-                `\`selected\` must contain row keys as strings, but contained ${describe(bad)}. ` +
-                    `A row key is what getRowKey returns — not a row object or a row index.`,
-            );
-        }
+/**
+ * The commonest way to get this wrong is to pass row *objects*, or indices, because "selected
+ * rows" sounds like it means rows. It means what `getRowKey` returns.
+ */
+export function validateSelected(selected: unknown): readonly string[] | undefined {
+    if (selected === undefined) return undefined;
+    if (!Array.isArray(selected)) {
+        fail(
+            `\`selected\` must be an array of row keys, but was ${describe(selected)}. ` +
+                `For example: selected: rows.slice(0, 3).map(getRowKey).`,
+        );
     }
-
-    const columns =
-        o.columns === undefined
-            ? inferColumns<R>(o.rows)
-            : // Same-group columns are gathered together up front, so the model is built on
-              // the normalized order — `ColumnsModel.setColumns` does the same for later sets.
-              gatherByGroup(
-                  validateColumns<R>(
-                      o.columns,
-                      o.rows,
-                      undefined,
-                      Boolean(o.externalFilter),
-                  ),
-              );
-
-    // Validated for its own sake; the resolved value is read from the model, not from here.
-    validateSort(o.sort, columns, Boolean(o.multiSort));
-    validateTreeColumn(o.treeColumn, columns, o.onTreeToggle);
-
-    if (o.persistFilters !== undefined) {
-        const p = o.persistFilters as PersistFiltersOptions;
-        if (!p || typeof p !== "object" || typeof p.name !== "string" || !p.name.length) {
-            fail(
-                `\`persistFilters\` must be an object like { name: "orders" }, but was ` +
-                    `${describe(o.persistFilters)}. The name becomes the storage key.`,
-            );
-        }
+    const bad = selected.find((k) => typeof k !== "string");
+    if (bad !== undefined) {
+        fail(
+            `\`selected\` must contain row keys as strings, but contained ${describe(bad)}. ` +
+                `A row key is what getRowKey returns — not a row object or a row index.`,
+        );
     }
+    return selected;
+}
 
-    return {
-        ...o,
-        columns,
-        // Normalized here so the models never see a half-written filter, whichever way it
-        // arrived — the option, `setFilters()`, or a restore from storage.
-        filters: validateFilters<R>(o.filters, columns),
-        getRowKey: o.getRowKey ?? inferGetRowKey(o.rows),
-        rowHeight: o.rowHeight ?? 24,
-    };
+export function validateOnTreeToggle<R>(
+    onTreeToggle: unknown,
+): ((row: R, expanded: boolean) => void) | undefined {
+    if (onTreeToggle !== undefined && typeof onTreeToggle !== "function") {
+        fail(
+            `\`onTreeToggle\` must be a function (row, expanded) => void, but was ${describe(onTreeToggle)}. ` +
+                `Omit it for a static tree with no expand / collapse gesture.`,
+        );
+    }
+    return onTreeToggle as ((row: R, expanded: boolean) => void) | undefined;
+}
+
+export function validatePersistFilters(persist: unknown): PersistFiltersOptions | undefined {
+    if (persist === undefined) return undefined;
+    const p = persist as PersistFiltersOptions;
+    if (!p || typeof p !== "object" || typeof p.name !== "string" || !p.name.length) {
+        fail(
+            `\`persistFilters\` must be an object like { name: "orders" }, but was ` +
+                `${describe(persist)}. The name becomes the storage key.`,
+        );
+    }
+    return p;
 }

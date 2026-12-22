@@ -97,12 +97,6 @@ export class StructureModel<R> {
         source.splice(this.sourceIndex(at), 0, ...rows);
         this.model.options.rows = source;
 
-        // Inserting above the focused row shifts its index, and `FocusModel` follows it — by
-        // scrolling it back to *centre*, which yanks the viewport for a change the user did not
-        // make. This flag is the reference's, and suppressing exactly one revalidation is what
-        // it is for. Set before `updateRows`, which is what triggers the revalidation.
-        this.model.flags.noScrollOnFocus = true;
-
         // Frozen rows are maintained through this event by `RowsModel`, which splices them in
         // at the same display index; unfrozen ones are recomputed by `updateRows` below.
         this.model.events.onRowsAdded.send({ rows, insertIndex: at });
@@ -267,8 +261,6 @@ export class StructureModel<R> {
         }
         this.model.models.selected.deselect(rowKeys);
         this.model.events.onRowsDeleted.send({ rowKeys });
-        // As in `addRows`: the surviving focus must not drag the viewport after it.
-        this.model.flags.noScrollOnFocus = true;
         this.model.models.rows.updateRows();
 
         if (withFocus) {

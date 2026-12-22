@@ -157,7 +157,9 @@ The library version string. Also exported as `version` from the package root, an
 ## Options
 
 Every option is optional except `rows`. Everything here can also be passed to
-`grid.setOptions({ … })` at any time.
+`grid.setOptions({ … })` at any time. Two options have a part that is read at `create()` alone:
+`initialScroll`, and the filters that `persistFilters` finds in the storage. See
+[Changing options later](#changing-options-later).
 
 ### Data
 
@@ -328,7 +330,7 @@ see [What a copy carries](#what-a-copy-carries).
 | `rowHeight` | `number` | `24` | Uniform over the data rows and the footer rows. Variable data-row heights are not supported. The header follows it unless `headerHeight` is set. |
 | `initialScroll` | `{ top: number; left: number }` | — | Initial viewport offset, queued until the first measured paint writes the scrollable extent. Create-time only; the latest queued scroll request wins. |
 | `headerHeight` | `number` | `rowHeight` | The header's own height — one header *band*, so with [`group`](#group--two-level-headers) shown the header is `headerHeight * 2`. Set it when tall rows (multi-line cell content) should not drag a one-line header up with them. The default is live: a grid that never sets it follows every later `rowHeight`. Footer rows keep `rowHeight`. |
-| `fitToWidth` | `boolean` | `false` | Stretch the columns to fill the width instead of scrolling horizontally. Not needed when a column has a percentage [`width`](#width) — that fills the width on its own. |
+| `fitToWidth` | `boolean` | `false` | Keep the grid as wide as its host: no slack after the last column, and no sideways scrolling while the columns fit. Percentage [`width`](#width)s divide the space that is left, as they do without it. **Fixed widths are not stretched**: give one column a percentage, usually `"100%"`, to fill the width. Columns that do not fit scroll. |
 | `cellBorders` | `boolean` | `true` | `false` gives a borderless list look. |
 | `growToHeight` | `string` | — | CSS height cap: the grid grows to its content up to this, instead of filling its parent. |
 | `growToWidth` | `string` | — | The same, horizontally. |
@@ -1031,8 +1033,10 @@ would cost more than the first paint. If a column has to be exact, give it a `wi
 **A percentage is measured against the width left over after the fixed columns and the vertical
 scrollbar**, and it re-resolves on every resize. One is enough to make the grid fit its container:
 the percentage columns divide whatever remains, so there is no horizontal scrollbar and no
-[`fitToWidth`](#layout) needed. Set `fitToWidth` as well only to stretch a set of columns that
-are *all* fixed widths.
+[`fitToWidth`](#layout) needed.
+
+A percentage column is never narrower than 20 px. When the fixed columns leave less than that, the
+grid scrolls sideways instead of letting the column disappear.
 
 ### `validate`
 
@@ -1244,7 +1248,7 @@ what `getRowKey` returns.
 |---|---|---|
 | `getRows()` | `readonly R[]` | What was given to the grid. |
 | `getVisibleRows()` | `readonly R[]` | What is on screen — after filtering and sorting. |
-| `setRows(rows)` | `void` | Keeps the scroll position and repaints without a teardown. After an edit in a sorted or filtered grid it also keeps the order of the rows already shown — see [Editing](#editing). |
+| `setRows(rows)` | `void` | Keeps the scroll position, also when new rows move the focused one, and repaints without a teardown. After an edit in a sorted or filtered grid it also keeps the order of the rows already shown — see [Editing](#editing). |
 | `getColumns()` | `Column<R>[]` | Without the checkbox column — that one is the grid's. |
 | `setColumns(columns)` | `void` | Validated exactly as at `create()`, against the current rows. To change the data set, pass `columns` and `rows` to one `setOptions()` call: the new columns are then checked and measured against the new rows. |
 
@@ -1512,7 +1516,7 @@ grid.element.addEventListener("keydown", (e) => {
 | Method | Returns | Notes |
 |---|---|---|
 | `getFocus()` | `CellFocus<R> \| undefined` | The focused cell and the range anchored on it. |
-| `setFocus(focus \| undefined)` | `void` | Keys alone are enough — the indices are optional. Identical to `setOptions({ focus })`. |
+| `setFocus(focus \| undefined)` | `void` | Keys alone are enough, and they win over the indices — see below. Identical to `setOptions({ focus })`. |
 | `clearFocus()` | `void` | |
 | `focusCell(rowIndex, colIndex, withScroll?)` | `void` | Discards any selection. |
 | `selectRange(rowStart, colStart, rowEnd, colEnd)` | `void` | The focus lands on the end corner, as after a drag. |
@@ -1545,11 +1549,53 @@ grid.getSelection().rows;      // the selected row objects
 indices make the hot-path bounds test a pair of integer comparisons. Keeping both is what lets
 range selection stay flat-cost at row 99,000.
 
+**Where they disagree, the key wins.** A focus stored yesterday goes to the same row today, wherever
+that row is now. The rules are the same for a stored focus and for one the rows moved under:
+
+- The focused cell follows its row and its column.
+- A range stays only if both of its corners are where they were. Otherwise it collapses onto the
+  focused cell, because the rows between the corners are others now.
+- When no row has the key, the focus takes the cell at the old index. A stored range whose keys are
+  all unknown, because the host makes new ones on every load, is restored by index.
+- With no rows yet, or keys that no row has and no index, the focus waits for the rows to come.
+
+**The view follows the focus only when the user reorders the rows.** A sort, a search or a filter that
+moves the focused row scrolls it back into view. `setRows()`, added and deleted rows and column
+changes leave the scroll position alone. To bring the focused row into view yourself, call
+`grid.scrollToRow(grid.getSelection().focusRow)`.
+
+### Changing options later
+
+```js
+grid.setOptions({ columns, rows, sort: { key: "city", direction: "asc" } });
+```
+
+`create()` and `setOptions()` check an option in the same way, with the same defaults:
+
+- **All or nothing.** Every option in the call is checked before any is applied. A call that throws
+  has changed nothing. The [`AVGridError`](#errors-and-warnings) has the name of the refused option in
+  `error.option`.
+- **Options in one call are checked together**: new columns against the new rows, a sort, a filter or a
+  tree column against the new columns. The order you write them in does not matter.
+- **`undefined` asks for the default.** `setOptions({ rowHeight: undefined })` is 24 px again, and
+  `setOptions({ columns: undefined })` infers the columns from the rows again. `rows` has no default, so
+  `rows: undefined` is refused.
+- **Callbacks in the call hear about it.** A new `onVisibleRowsChange` that comes with new `rows` is the
+  one that gets them.
+
+Two things are read at `create()` alone. `initialScroll` is ignored later. `persistFilters` given later
+decides where filters are stored from the next change on, but what is in the storage already is not
+applied. And a `filterBar` can be switched on only in a grid that was created with one.
+
+> **Since 2.16** `setOptions()` refuses what `create()` refuses. Before, it stored a `rowHeight` of `-5`
+> or a `getRowKey` that is not a function without a word, ignored `rows: null`, `growToHeight`,
+> `growToWidth` and `name`, and could apply half of a call before it threw.
+
 ### Options, introspection, painting, teardown
 
 | Method | Returns | Notes |
 |---|---|---|
-| `setOptions(partial)` | `void` | Any option, any time. Equivalent to having passed it to `create()`. |
+| `setOptions(partial)` | `void` | Any option, any time. Equivalent to having passed it to `create()` — see [Changing options later](#changing-options-later). |
 | `getState()` | `AVGridStateSnapshot<R>` | See below. |
 | `isDestroyed()` | `boolean` | |
 | `getFilterBar()` | `FilterBar<R> \| undefined` | The bar `filterBar: true` created. Bars from `createFilterBar()` are the caller's. |
@@ -2954,7 +3000,7 @@ renderer must follow, reuse keys, `keepCellsAttached`, surviving a host that mov
 **`AVGridError`** is thrown — synchronously, from `create()` or the setter — for input the grid
 cannot use at all: a container that does not resolve, `rows` that is not an array, a column with
 no `key`, a sort naming a column that does not exist. The message names the option, says what was
-wrong, and lists what was available:
+wrong, and lists what was available. When it was an option that was refused, `error.option` is its name:
 
 ```
 AVGridError: columns[2] has no `key`. Every column needs one: { key: "name", name: "Name" }.

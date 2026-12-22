@@ -725,6 +725,200 @@ describe("keeping focus valid", () => {
     });
 });
 
+describe("a stored focus is found by its keys", () => {
+    /** What `getFocus()` gave for a range, before the rows changed. */
+    function storedRange(g: AVGrid<Row>, from: number, to: number) {
+        g.selectRange(from, 0, to, 1);
+        return structuredClone(g.getFocus())!;
+    }
+
+    it("goes to the row, not to the index it had — at create and through setFocus", () => {
+        const g = grid(10);
+        g.focusCell(3, 1);
+        const stored = structuredClone(g.getFocus())!;
+        const later = [{ id: 99, name: "New", score: 0 }, ...rows(10)];
+
+        const restored = grid(0, { rows: later, focus: stored });
+        expect(restored.getSelection()!.rows[0].id).toBe(4);
+        expect(restored.getSelection()!.focusRow).toBe(4);
+
+        const live = grid(0, { rows: later });
+        live.setFocus(stored);
+        expect(live.getSelection()!.rows[0].id).toBe(4);
+        expect(live.getFocus()!.selection!.rowEnd).toBe(4);
+    });
+
+    it("goes to the column, not to the index it had", () => {
+        const g = grid(5);
+        g.focusCell(0, 1);
+        const stored = structuredClone(g.getFocus())!;
+        const [id, name, score] = g.getColumns();
+
+        const restored = grid(5, { columns: [name, id, score], focus: stored });
+        expect(restored.getSelection()!.columns[0].key).toBe("name");
+    });
+
+    it("keeps a range that is where it was, and drops one whose rows moved", () => {
+        const stored = storedRange(grid(10), 2, 4);
+
+        expect(grid(10, { focus: stored }).getSelection()!.rowRange).toEqual([2, 4]);
+
+        const moved = grid(0, {
+            rows: [{ id: 99, name: "New", score: 0 }, ...rows(10)],
+            focus: stored,
+        });
+        expect(moved.getSelection()!.rowRange).toEqual([5, 5]);
+        expect(moved.getSelection()!.rows[0].id).toBe(5);
+    });
+
+    it("falls back to the indices when a host made new keys for its rows", () => {
+        const stored = storedRange(grid(10), 2, 4);
+        const g = grid(4, { getRowKey: (r) => `other-${r.id}`, focus: stored });
+
+        // Held inside the rows there are.
+        expect(g.getSelection()!.rowRange).toEqual([2, 3]);
+        expect(g.getFocus()!.rowKey).toBe("other-4");
+        expect(g.getFocus()!.selection!.rowKeyStart).toBe("other-3");
+    });
+
+    it("waits for rows that are not there yet", () => {
+        const onFocusChange = vi.fn();
+        const g = grid(0, {
+            focus: { rowKey: "7", columnKey: "score", isDragging: false },
+            onFocusChange,
+        });
+        expect(g.getSelection()).toBeUndefined();
+        // Echoed back meanwhile, as a host that holds it in state does.
+        g.setFocus({ rowKey: "7", columnKey: "score", isDragging: false });
+        expect(onFocusChange).not.toHaveBeenCalled();
+
+        g.setRows(rows(3));
+        expect(g.getSelection()).toBeUndefined();
+
+        g.setRows(rows(10));
+        expect(g.getSelection()!.rows[0].id).toBe(7);
+        expect(g.getSelection()!.focusCol).toBe(2);
+    });
+
+    it("a whole stored focus waits too, and is not reported when it lands as it was", () => {
+        const stored = storedRange(grid(10), 2, 4);
+        const onFocusChange = vi.fn();
+        const g = grid(0, { focus: stored, onFocusChange });
+
+        g.setRows(rows(10));
+
+        expect(g.getSelection()!.rowRange).toEqual([2, 4]);
+        expect(onFocusChange).not.toHaveBeenCalled();
+    });
+
+    it("keys alone keep following their row", () => {
+        const g = grid(10, { focus: { rowKey: "3", columnKey: "name", isDragging: false } });
+        g.setSort({ key: "id", direction: "desc" });
+        expect(g.getSelection()!.rows[0].id).toBe(3);
+    });
+
+    it("lands on data, not on the checkbox, when the focused column is gone", () => {
+        const g = grid(5, { selectColumn: true });
+        g.focusCell(1, 1);
+        expect(g.getFocus()!.columnKey).toBe("id");
+        g.setColumns(g.getColumns().slice(1));
+        expect(g.getFocus()!.columnKey).toBe("name");
+
+        g.setColumns([{ key: "score" }]);
+        expect(g.getFocus()!.columnKey).toBe("score");
+    });
+});
+
+describe("who scrolls", () => {
+    /** The rows, by data index, the grid asked the engine to bring into view while `fn` ran. */
+    function scrolled(g: AVGrid<Row>, fn: () => void): number[] {
+        const asked: number[] = [];
+        const note = (gridRow: number) => void asked.push(gridRow - 1);
+        const model = g.render.model;
+        const spies = [
+            vi.spyOn(model, "scrollToRowAfterPaint").mockImplementation(note),
+            vi.spyOn(model, "scrollToRow").mockImplementation(async (row) => note(row)),
+            vi.spyOn(model, "scrollTo").mockImplementation(async (row) => note(row)),
+        ];
+        try {
+            fn();
+        } finally {
+            for (const spy of spies) spy.mockRestore();
+        }
+        return asked;
+    }
+
+    it("a sort, a search and a filter bring back the row they moved", () => {
+        const g = grid(100);
+        g.focusCell(4, 1);
+
+        expect(scrolled(g, () => g.setSort({ key: "id", direction: "asc" }))).toEqual([]);
+        expect(scrolled(g, () => g.setSort({ key: "id", direction: "desc" }))).toEqual([95]);
+        expect(scrolled(g, () => g.setSort(undefined))).toEqual([4]);
+        expect(scrolled(g, () => g.setSearchString("5"))).toEqual([0]);
+        expect(scrolled(g, () => g.setSearchString(undefined))).toEqual([4]);
+        expect(
+            scrolled(g, () => g.setFilters([{ columnKey: "name", value: ["Row 5"] }])),
+        ).toEqual([0]);
+        expect(scrolled(g, () => g.clearFilters())).toEqual([4]);
+    });
+
+    it("nothing scrolls to a row that only took the place of the focused one", () => {
+        const g = grid(100);
+        g.focusCell(50, 1);
+        expect(scrolled(g, () => g.setSearchString("Row 2"))).toEqual([]);
+        expect(g.getSelection()!.focusRow).toBeLessThan(50);
+    });
+
+    it.each<[string, (g: AVGrid<Row>) => void]>([
+        ["rows put above it", (g) => g.setRows([{ id: 900, name: "New", score: 1 }, ...g.getRows()])],
+        [
+            "rows put above it while its editor is open",
+            (g) => {
+                g.startEdit(4, 1);
+                g.setRows([{ id: 900, name: "New", score: 1 }, ...g.getRows()]);
+                expect(g.isEditing()).toBe(true);
+            },
+        ],
+        ["the same rows again", (g) => g.setRows([...g.getRows()])],
+        ["the rows in another order", (g) => g.setRows([...g.getRows()].reverse())],
+        ["a row added above it", (g) => g.model.models.structure.addRows([{ id: 901, name: "New", score: 1 }], 0)],
+        ["a row above it deleted", (g) => g.model.models.structure.deleteRows(["1"])],
+        ["a column resized", (g) => g.model.events.onColumnResize.send({ columnKey: "name", width: 200 })],
+        ["a column moved", (g) => g.model.events.onColumnsReorder.send({ sourceKey: "name", targetKey: "id" })],
+        ["rows and columns replaced", (g) => g.setOptions({ rows: rows(50), columns: [{ key: "name" }] })],
+    ])("%s: the view stays", (_, change) => {
+        const g = grid(100, { editable: true });
+        g.focusCell(4, 1);
+        expect(scrolled(g, () => change(g))).toEqual([]);
+        expect(g.getSelection()!.rows[0].name).toBe("Row 5");
+    });
+
+    it("a range that a sort broke up does not scroll for ever after", () => {
+        const g = grid(100);
+        g.selectRange(2, 0, 5, 2);
+        g.setSort({ key: "id", direction: "desc" });
+
+        // Collapsed onto one cell, with keys that say so too.
+        const { selection } = g.getFocus()!;
+        expect(selection!.rowKeyStart).toBe("6");
+        expect(selection!.colKeyStart).toBe("score");
+
+        const onFocusChange = vi.fn();
+        g.setOptions({ onFocusChange });
+        expect(scrolled(g, () => g.setRows([...g.getRows()]))).toEqual([]);
+        expect(onFocusChange).not.toHaveBeenCalled();
+    });
+
+    it("a sort still scrolls after a row was added that did not move the focus", () => {
+        const g = grid(100);
+        g.focusCell(4, 1);
+        g.model.models.structure.addRows([{ id: 900, name: "New", score: 1 }]);
+        g.deleteRows(["900"]);
+        expect(scrolled(g, () => g.setSort({ key: "id", direction: "desc" }))).toEqual([95]);
+    });
+});
+
 /** Let the microtask-coalesced dirty set and the rAF paint both run. */
 function paint(g: AVGrid<Row>): Promise<void> {
     return new Promise((resolve) => {

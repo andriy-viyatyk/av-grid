@@ -8,6 +8,7 @@
  * `grid.setColumns()`; the code path is identical either way.
  */
 
+import { minColumnWidth } from "av-render-grid";
 import { range } from "../core/utils";
 import { columnsEqual, gatherByGroup, isChromeColumn, isPinnedLeft, trailingPinnedRight } from "../gridUtils";
 import type { Column } from "../types";
@@ -15,8 +16,6 @@ import { createSelectColumn } from "../view/SelectColumn";
 import type { AVGridModel } from "./AVGridModel";
 
 export const defaultColumnWidth = 140;
-/** Any narrower and the resize grip has nothing left to grab. Matches the reference. */
-export const minColumnWidth = 20;
 
 export class ColumnsModel<R> {
     readonly model: AVGridModel<R>;
@@ -154,6 +153,8 @@ export class ColumnsModel<R> {
         columnKey: string;
         width: number;
     }): void => {
+        // Any narrower and the resize grip has nothing left to grab. The engine resolves a
+        // percentage width by the same limit.
         if (width < minColumnWidth) return;
 
         this.updateColumns((columns) =>

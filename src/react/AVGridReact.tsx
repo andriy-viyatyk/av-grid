@@ -21,6 +21,9 @@
  *
  * The grid instance is created once, in a layout effect, and destroyed on unmount. Nothing here
  * recreates it.
+ *
+ * A prop the grid refuses on an update is logged and skipped, and the grid goes on with the value it
+ * had. Thrown out of an effect, the same error would unmount the page around it.
  */
 
 import {
@@ -33,7 +36,7 @@ import {
     type Ref,
     type RefObject,
 } from "react";
-import { AVGrid, CALLBACK_OPTION_KEYS, PAINT_PATH_CALLBACK_KEYS } from "av-grid";
+import { AVGrid, AVGridError, CALLBACK_OPTION_KEYS, PAINT_PATH_CALLBACK_KEYS } from "av-grid";
 import type { AVGridOptions } from "av-grid";
 
 /**
@@ -146,6 +149,8 @@ interface WrapperState<R> {
     prevOptions: AnyRecord;
     /** The previous commit's `rows` reference, for lane 1. */
     prevRows: readonly R[] | null;
+    /** The props the grid has refused and does not have, by name. See `sendOptions`. */
+    refused: AnyRecord;
 }
 
 function useWrapperState<R>(): WrapperState<R> {
@@ -156,6 +161,7 @@ function useWrapperState<R>(): WrapperState<R> {
         proxied: EMPTY_SET,
         prevOptions: {},
         prevRows: null,
+        refused: {},
     };
     return ref.current;
 }
@@ -209,6 +215,7 @@ function useGridLifecycle<R>(
             state.grid = null;
             state.prevOptions = {};
             state.prevRows = null;
+            state.refused = {};
         };
     }, [hostRef, propsRef, state]);
 }
@@ -246,19 +253,54 @@ function useOptionSync<R>(props: AVGridReactProps<R>, state: WrapperState<R>): v
         state.prevRows = props.rows;
 
         // Rows travel inside the `setOptions` call whenever anything else changed too: the core
-        // applies columns before rows on purpose, because row filtering matches against them.
-        // Alone, they take the cheaper direct path.
-        if (rowsChanged && changedCount > 0) {
+        // checks and applies columns against the rows they came with. Alone, they take the
+        // cheaper direct path.
+        const alone = changedCount === 0 && Object.keys(state.refused).length === 0;
+        if (rowsChanged && alone && Array.isArray(props.rows)) {
+            grid.setRows(props.rows);
+            return;
+        }
+        if (rowsChanged) {
             changed.rows = props.rows;
             changedCount++;
-        } else if (rowsChanged) {
-            grid.setRows(props.rows);
         }
-
-        if (changedCount > 0) {
-            grid.setOptions(changed as Partial<AVGridOptions<R>>);
-        }
+        if (changedCount > 0) sendOptions(grid, changed, state);
     });
+}
+
+/**
+ * One `setOptions()`, without the props the grid refuses.
+ *
+ * The core checks every option before it applies any, and its error names the one it refused. So a
+ * refused prop is taken out and the rest is sent again, and the grid keeps the value it had for
+ * that one.
+ *
+ * It is tried again with every later change: a sort by a column that arrives one render after it is
+ * refused at first and right later. It is logged once, not once per try.
+ */
+function sendOptions<R>(grid: AVGrid<R>, changed: AnyRecord, state: WrapperState<R>): void {
+    const options: AnyRecord = { ...state.refused, ...changed };
+    const before = state.refused;
+    state.refused = {};
+    for (;;) {
+        try {
+            grid.setOptions(options as Partial<AVGridOptions<R>>);
+            return;
+        } catch (e) {
+            const key = e instanceof AVGridError ? e.option : undefined;
+            // Not a refused prop: a callback of the host threw, and that is the host's to see.
+            if (key === undefined || !(key in options)) throw e;
+
+            state.refused[key] = options[key];
+            delete options[key];
+            if (!(key in before) || !Object.is(before[key], state.refused[key])) {
+                console.error(
+                    `av-grid: <AVGrid> skipped the prop \`${key}\`; the grid keeps what it had. ` +
+                        (e as AVGridError).message,
+                );
+            }
+        }
+    }
 }
 
 // ===========================================================================================

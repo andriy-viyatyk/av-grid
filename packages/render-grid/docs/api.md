@@ -273,6 +273,10 @@ There is nothing else to touch — the grid's own elements are private, and a ho
 to reach into them to resize it. The change reaches the geometry too, not only the styles: measured,
 a grid capped at 100px showing 5 rows re-capped to 360px shows **16**.
 
+`fitToWidth` leaves out the slack after the last column, and the sideways scrolling as long as the columns
+fit. It does not stretch fixed widths: a column with a percentage takes the space they leave, never less
+than 20 px, with or without this option.
+
 Before this these four were read once, at construction. A `setOptions({ growToHeight: "150px" })`
 left the root at its original 400px with `max-height: unset`.
 

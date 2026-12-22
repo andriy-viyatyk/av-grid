@@ -342,7 +342,7 @@ export class RenderGrid {
         private readonly options: RenderGridShellOptions,
     ) {
         this.root = div("render-grid");
-        if (options.name) this.root.setAttribute("data-name", options.name);
+        this.applyName();
         if (options.className) this.root.className = options.className;
 
         this.container = div("render-grid-scroll", "avg-viewport");
@@ -522,11 +522,10 @@ export class RenderGrid {
     /**
      * Replace some or all options; the model decides whether a recompute is needed.
      *
-     * **The shell's own layout fields are live.** `height`, `growToHeight`, `growToWidth` and
-     * the overflow that follows `fitToWidth` are re-applied here through the exact call the
-     * constructor uses, so a host whose layout changes after construction — an autocomplete
-     * popup that resizes as its filtered list grows, a panel the user drags — gets a shell that
-     * follows rather than a stale one. Before this they were read once and never again:
+     * **The shell's own layout fields are live.** `height`, `growToHeight` and `growToWidth` are
+     * re-applied here through the exact call the constructor uses, so a host whose layout changes
+     * after construction — an autocomplete popup that resizes as its filtered list grows, a panel
+     * the user drags — gets a shell that follows rather than a stale one. Before this they were read once and never again:
      * measured, a `setOptions({ growToHeight: "150px" })` left the root at its original 400px
      * with `max-height: unset`.
      *
@@ -553,13 +552,14 @@ export class RenderGrid {
         if (options.className !== undefined) {
             this.root.className = options.className;
         }
+        if ("name" in options) this.applyName();
 
         if (layoutChanged) {
             this.applyStaticStyles();
             // `applyLayout` reads `growTo*` too — they decide whether the container sizes itself
-            // to the measured viewport or to its content — and it only runs on a paint whose
-            // geometry changed. Dropping `lastInfo` forces the next paint through its body. It
-            // is not a repaint of the cells: the region sync is set arithmetic over the same
+            // to the measured viewport or to its content — and `fitToWidth`, and it only runs on
+            // a paint whose geometry changed. Dropping `lastInfo` forces the next paint through its
+            // body. It is not a repaint of the cells: the region sync is set arithmetic over the same
             // elements, so it removes nothing and appends nothing.
             this.lastInfo = undefined;
             this.schedulePaint();
@@ -1026,6 +1026,11 @@ export class RenderGrid {
     // Styling
     // -----------------------------------------------------------------------
 
+    private applyName(): void {
+        if (this.options.name) this.root.setAttribute("data-name", this.options.name);
+        else this.root.removeAttribute("data-name");
+    }
+
     /** Structure that never changes. Appearance is the stylesheet's business, not this file's. */
     private applyStaticStyles(): void {
         const { growToHeight, growToWidth } = this.options;
@@ -1041,7 +1046,6 @@ export class RenderGrid {
         setStyle(this.root, "max-height", growToHeight ?? "unset");
 
         setStyle(this.container, "overflow-y", "auto");
-        setStyle(this.container, "overflow-x", this.options.fitToWidth ? "hidden" : "auto");
         // The viewport still scrolls — that is what keeps the wheel on the compositor and
         // sticky working — but the bar the user sees and drags is the strip, so its own is
         // hidden.
@@ -1122,6 +1126,15 @@ export class RenderGrid {
         if (needX) needY = innerSize.height > height - this.barSize;
         this.barW = needY ? this.barSize : 0;
         this.barH = needX ? this.barSize : 0;
+
+        // Under `fitToWidth` there is nothing to scroll to sideways, except when the columns do
+        // not fit after all: fixed widths, or percentages at their minimum. Hidden then, the
+        // columns past the edge could not be reached with a wheel or a trackpad.
+        setStyle(
+            this.container,
+            "overflow-x",
+            this.options.fitToWidth && !needX ? "hidden" : "auto",
+        );
 
         // Drawn at least wide enough to grab, but only *reserving* what the platform reserves
         // — so on an overlay-scrollbar platform the strip floats over the content edge, which

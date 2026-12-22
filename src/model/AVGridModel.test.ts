@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AVGridModel } from "./AVGridModel";
-import { resolveOptions } from "../validate";
+import { resolveOptions } from "../optionTable";
 import type { AVGridOptions } from "../options";
 import type { SortColumn } from "../types";
 

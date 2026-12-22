@@ -52,7 +52,8 @@ av-grid/
         index.ts                 ← public entry point; re-exports the engine's names explicitly
         AVGrid.ts                ← AVGrid.create() — the façade wiring models to the engine
         options.ts               ← AVGridOptions, the surface an agent writes by hand
-        validate.ts              ← loud validation + inference for the minimum call
+        optionTable.ts           ← one entry per option: check, default, what follows from a change. `create()` and `setOptions()` both read it
+        validate.ts              ← the checks themselves, and inference for the minimum call
         types.ts                 ← public type surface (Column, CellFocus, Filter, …)
         cellValue.ts             ← what a value is: show, parse, compare, equal — every other file asks here
         clipboardTable.ts        ← the clipboard as a table of cells, with the values behind a grid's own copy
@@ -69,7 +70,7 @@ av-grid/
             RowCarry.ts          ← which row of a new row set is the row known before
             FiltersModel.ts      ← which filters are applied, and their persistence
             SortColumnModel.ts   ← sort state and its comparator
-            FocusModel.ts        ← focus, keyboard nav, range selection
+            FocusModel.ts        ← focus, keyboard nav, range selection; `place` decides where a focus is, `keepInView` whether to scroll to it
             SelectedModel.ts     ← row selection, by row key
             EditingModel.ts      ← in-cell editing: one session per edit, addressed by key
             StructureModel.ts    ← rows and columns added and deleted

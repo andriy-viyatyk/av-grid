@@ -35,6 +35,7 @@ decision logs in `plan-done-01.md` … `plan-done-19.md`** — every one of them
 | 78 | Code review 2026-12-22, step 1: stop the data loss. Eleven defect fixes in pasting, cutting, editing, stored filters, row keys and column changes | ✅ Implemented — not yet released (a patch: 2.15.2) |
 | 79 | Code review 2026-12-22, step 2: writes go to the right cell. An edit session addressed by key, one batch for every multi-cell write, and a clear end for the held row order | ✅ Implemented — not yet released |
 | 80 | Code review 2026-12-22, step 3: clipboard and values. One module for what a value is, one table for what is on the clipboard, and a copy between grids that keeps the values | ✅ Implemented — not yet released |
+| 81 | Code review 2026-12-22, step 4: options, focus and layout. One table for what every option is, a focus that is found by its key and scrolls only for the user, and columns that cannot disappear | ✅ Implemented — not yet released (a **minor**: `setOptions()` refuses what it used to ignore) |
 
 ## Task 77 — the engine as its own package
 
@@ -301,6 +302,47 @@ over six columns 37 / 35; option list 5.6 / 2.6. The text of a cell costs 14 ns,
 render-path code changed. In Edge, a copy of 100,000 × 3 cells takes about 250 ms (115 before) and a paste about
 250 ms (90 before): that is the price of carrying the values.
 
+## Task 81 — options, focus and layout (code review, step 4)
+
+**From the review of 2026-12-22, roadmap item 4:** R5 and R6, which remove AVG-B27, B28, B30, B36 and
+B50 and keep B9 and B10 fixed; AVG-B29, B31 and B32 directly; and the tests of the React wrapper.
+
+| Part | What it is now |
+|---|---|
+| `optionTable.ts` (new) | One entry per option: its check, its default, its setter or what follows from a change, and what the engine is told. `create()` and `setOptions()` both read it. An option without an entry does not compile. Everything is checked, against the options as they will be, before anything is applied |
+| `validate.ts` | One function per check. `resolveOptions` moved to the table |
+| `FocusModel` | `place` decides where a focus is, by key, whoever it came from. `validateFocus` never scrolls. `keepInView` wraps the three changes the user makes to the rows: sort, search, filter |
+| `renderInfo.ts` (engine) | A percentage column has a minimum. A pinned column or row is in view at every offset |
+| `AVGridReact.tsx` | A prop the grid refuses on an update is logged and skipped, and tried again with the next change |
+
+**New public surface:** `AVGridError.option`, the name of the refused option; `minColumnWidth` from the
+engine's entry, not re-exported here. The engine's `name` option is live.
+
+**Verified:** typecheck, the full suite and the build. 60 of the new tests fail on the code before this
+task. In headless Edge, old build against new:
+
+| | Before | After |
+|---|---|---|
+| Range, sort, scroll to 15,000, then `setRows()` / a column resize | 10,406 / 10,406 | 15,000 / 15,000 |
+| Focused row 4, scrolled to 15,000, a row arrives on top | 0 | 15,000 |
+| Focused row found by a search, search cleared (it is row 902 of 1,000) | rows 0–11 in view | rows 896–907 |
+| ↓ in a left / right pinned column at `scrollLeft` 200 | 0 / 405 | 200 / 200 |
+| `fitToWidth` with fixed columns of 1,200 in 600 | thumb only, `overflow-x: hidden` | scrolls |
+| Two `"50%"` columns beside 650 px of fixed ones in 600 | 0 px, 0 px | 20 px, 20 px |
+| `growToHeight: "200px"` later, 5 rows / 50 rows, then taken away | 300 / 300 / 300 | 164 / 200 / 300 |
+
+And the wrapper under React 19 in StrictMode, with focus, sort and columns held in state: live rows, a
+sort, a resize, a wrong `sort` and `rowHeight` in one commit, `rows={undefined}`, a data set swap and the
+layout props. The build before this task unmounts at the wrong `sort`.
+
+**Measured** at 100,000 rows in headless Edge, old and new by turns: a scroll frame and the first paint are
+within noise, with fixed and with percentage columns (benchmark row 2026-12-22). `setRows()` with a
+focused cell at row 99,000 went from 3.1 ms to 0.1 ms, because the old index is looked at first.
+
+**Noticed, not done here:** a grid created with `rows: []` keeps the per-object key it inferred then, also
+when the rows that come later have an `id`; `grid.deleteRows(keys)` moves the focus to the old index
+even when the focused row was not one of them; AVG-B60 (a stale filter after `setColumns()`) waits for A8.
+
 ## Decision log
 
 | Decision | Why | Cost / notes |
@@ -385,6 +427,7 @@ render-path code changed. In Edge, a copy of 100,000 × 3 cells takes about 250 
    level naming an unknown column) the way the stored-filter restore does, warns, and keeps the
    grid standing; when unset, nothing changes. The React wrapper would surface it as a prop on
    lane 2. Not committed — ask before adding.
+   *Task 81:* the React wrapper degrades now, on updates. The setters of the class still throw.
 5. **A tree *row engine* in the library?** Raised with task 59 (2026-09-08) and deliberately left
    out of it. Task 59 draws the tree; the host derives the visible rows from its own `expanded`
    state, which keeps *"the host owns the row set"* intact. Lifting the engine — hierarchical input
@@ -420,3 +463,15 @@ render-path code changed. In Edge, a copy of 100,000 × 3 cells takes about 250 
 | 80.11 — `newColumn` gets a new index per call and is asked again for a taken key; a key that stays taken throws, in `addColumns` too | Two columns with one key show and edit the same values. The host cannot see the columns of its own batch | `addColumns` accepted a duplicate silently before |
 | 80.12 — Delete on an empty cell is not an edit | A cut of blank cells reaches it now, and a host that saves on `onEdit` would save for nothing | It reported `undefined` → `null` |
 | 80.13 — `"0"` reads as false in a boolean cell, as it already did when typed | The cell was ticked and a paste of the same text cleared it | — |
+| 81.1 — `fitToWidth` does **not** stretch fixed widths; the documentation was wrong, not the code | The review proposed to stretch them, unless a real screen would visibly change. One would: a consumer's two-column table has fixed widths with this option. A stretched grid could not be resized by the grip either, because each drag would be scaled again. A percentage column does the job | What it does is stated now: no trailing slack, and no sideways scrolling while the columns fit |
+| 81.2 — the minimum of a percentage column is `minColumnWidth`, 20 px, the limit of the resize grip | One limit for "too narrow to be a column", in the engine because that is where a percentage is resolved | A grid of 0 px, hidden or not laid out, still resolves them to 0 |
+| 81.3 — only a sort, a search and a filter scroll to the focused row. Not `setRows()`, not toggling `externalFilter` or `externalSort` | `setRows()` is documented to keep the scroll position. With `externalSort` the new order arrives through it, so the view stays there too | A host that wants the row in view calls `scrollToRow` |
+| 81.4 — that scroll waits for the paint (`scrollToRowAfterPaint`) | Clearing a search makes the content taller, and the immediate scroll was clamped to the old height | — |
+| 81.5 — keys win over indices for every focus, and a range whose corners moved collapses | It was the rule after a sort already. A stored range over other rows is a paste into the wrong cells | A stored focus whose keys are all unknown is restored by index, for hosts that make new keys on every load |
+| 81.6 — a focus with nothing to be put on waits, and is not dropped | A host restores the focus before its rows are loaded. Keys without indices never landed at all before, and did not follow a sort | — |
+| 81.7 — the options are checked against each other as they will be, and an error names the option | A refused call must change nothing, and an adapter has to know which prop to leave out | `rows: undefined` and `rows: null` are refused now; no consumer passes them |
+| 81.8 — callbacks are stored before the state changes of the same call | The options of one call belong together. `onVisibleRowsChange` that came with `rows` was not told about them | — |
+| 81.9 — what follows from an option runs only when it changed; an object passed again counts as changed | `externalFilter: false` again must not end a held order. An array may have been changed in place | — |
+| 81.10 — `persistFilters` given later is where the next change is stored; the storage is not read then | Restoring over filters the user has set meanwhile is a surprise, and a React host that writes the object inline would do it on every render | Documented |
+| 81.11 — in React a refused prop is retried with every later change and logged once | A `sort` often arrives a render before its column. A rendered value that never arrives is worse than the log line | On the first render a wrong value still throws |
+| 81.12 — `multiSort` switched on a live grid resolves the comparator again | A single descending sort is reversed after sorting, a list has the direction inside. Read as the other, the next `setRows()` sorted ascending | Found on the way |

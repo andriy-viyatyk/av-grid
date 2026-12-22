@@ -96,34 +96,55 @@ function fromPercent(val: Percent) {
 }
 
 /**
+ * No percentage length is resolved to less than this. A percentage of nothing would be 0px, and an
+ * element that wide is not narrow but gone, with no scrollbar to say so. Below it the content is
+ * wider than the viewport instead, and scrolls.
+ */
+export const minColumnWidth = 20;
+
+/**
  * Resolve percentage lengths against the available space. Fixed (numeric) lengths are taken
  * out first; what remains is divided across the percentage entries, with the last one
  * absorbing the rounding remainder so the total lands exactly on `length`.
+ *
+ * An entry whose share is under `minColumnWidth` gets that instead, and the others divide what it
+ * leaves. When there is not enough for all of them, the total is more than `length`.
+ *
+ * Fixed lengths are never changed. With no percentage among them, nothing is stretched.
  */
 function doFitToLength(arr: Array<number | Percent>, length: number) {
-    const fixedWidth = arr.reduce<number>((acc: number, item) => {
-        return acc + (typeof item === "number" ? item : 0);
-    }, 0);
-    const totalPercent = arr.reduce<number>((acc: number, item) => {
-        return acc + (typeof item === "string" ? fromPercent(item) : 0);
-    }, 0);
-    const lastPercentIndex = arr.reduce((acc, item, idx) => {
-        return typeof item === "string" ? idx : acc;
-    }, -1);
-    let divideWidth = Math.max(0, length - fixedWidth);
-    const widthPerPercent = totalPercent > 0 ? divideWidth / totalPercent : 0;
+    const res = arr.map((item) => (typeof item === "number" ? item : 0));
+    // Not laid out yet, or hidden: there is nothing to divide, and nothing to see.
+    if (length <= 0) return res;
 
-    return arr.map((item, idx) => {
-        if (typeof item === "string") {
-            if (idx === lastPercentIndex) {
-                return divideWidth;
-            }
-            const width = Math.trunc(fromPercent(item) * widthPerPercent);
-            divideWidth = Math.max(0, divideWidth - width);
-            return width;
+    let left = length - res.reduce((acc, item) => acc + item, 0);
+    let shares = arr.flatMap((item, index) =>
+        typeof item === "string" ? [{ index, percent: fromPercent(item) }] : [],
+    );
+
+    // Each one that takes the minimum leaves less for the rest, so ask again until none does.
+    for (;;) {
+        const total = shares.reduce((acc, { percent }) => acc + percent, 0);
+        const enough = shares.filter(
+            ({ percent }) => (left * percent) / total >= minColumnWidth,
+        );
+        if (enough.length === shares.length) break;
+        for (const share of shares) {
+            if (enough.includes(share)) continue;
+            res[share.index] = minColumnWidth;
+            left -= minColumnWidth;
         }
-        return item;
+        shares = enough;
+    }
+
+    const total = shares.reduce((acc, { percent }) => acc + percent, 0);
+    const widthPerPercent = left / total;
+    shares.forEach(({ index, percent }, i) => {
+        const isLast = i === shares.length - 1;
+        res[index] = isLast ? left : Math.trunc(percent * widthPerPercent);
+        left -= res[index];
     });
+    return res;
 }
 
 /**
@@ -706,12 +727,18 @@ export function calcRenderInfo(
     return newInfo;
 }
 
-/** Horizontal offset that brings column `col` into view, moving as little as possible. */
+/**
+ * Horizontal offset that brings column `col` into view, moving as little as possible — not at all
+ * for a pinned column, which is in view at every offset.
+ */
 export function calcScrollOffsetX(
     col: number,
     renderInfo: RenderInputPrepared,
     currOffset: RenderPoint,
 ): RenderPoint {
+    const { stickyLeft, stickyRight, columnCount } = renderInfo.input;
+    if (isPinned(col, stickyLeft, stickyRight, columnCount)) return { ...currOffset };
+
     const cell = {
         left: getStarts(renderInfo.columnStarts, col),
         right: calcLength(renderInfo.columnLength, 0, col + 1),
@@ -733,13 +760,26 @@ export function calcScrollOffsetX(
     return res;
 }
 
-/** Vertical offset that brings row `row` into view, honouring the requested alignment. */
+/** In one of the two bands that stay put while the rest scrolls? */
+function isPinned(index: number, leading: number, trailing: number, count: number): boolean {
+    return index < leading || (index >= count - trailing && index < count);
+}
+
+/**
+ * Vertical offset that brings row `row` into view, honouring the requested alignment. A pinned row
+ * is in view at every offset, so `"nearest"` does not move for one.
+ */
 export function calcScrollOffsetY(
     row: number,
     renderInfo: RenderInputPrepared,
     currOffset: RenderPoint,
     rowAlign: RowAlign = "nearest",
 ): RenderPoint {
+    const { stickyTop, stickyBottom, rowCount } = renderInfo.input;
+    if (rowAlign === "nearest" && isPinned(row, stickyTop, stickyBottom, rowCount)) {
+        return { ...currOffset };
+    }
+
     const cell = {
         top: getStarts(renderInfo.rowStarts, row),
         bottom: calcLength(renderInfo.rowLength, 0, row + 1),
@@ -750,7 +790,7 @@ export function calcScrollOffsetY(
 
     // The last row scrolls to the very bottom regardless of alignment, so the trailing
     // whitespace does not leave it stranded mid-viewport.
-    const isLastRow = row >= renderInfo.input.rowCount - 1;
+    const isLastRow = row >= rowCount - 1;
     if (isLastRow) {
         res.y =
             renderInfo.innerSize.height -

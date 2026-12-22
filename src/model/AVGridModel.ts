@@ -99,7 +99,6 @@ export class AVGridModel<R = any> extends Model<AVGridState<R>> {
      * on its own — whoever sets it also marks the cells it affects.
      */
     readonly flags: {
-        noScrollOnFocus: boolean;
         /** The column being dragged to a new position, while a reorder is in flight. */
         dragColumnKey?: string;
         dragOverColumnKey?: string;
@@ -111,7 +110,7 @@ export class AVGridModel<R = any> extends Model<AVGridState<R>> {
         filterPopover?: { columnKey: string; close: () => void };
         /** The open context menu, if there is one. Same shape and the same reason. */
         contextMenu?: { close: () => void };
-    } = { noScrollOnFocus: false };
+    } = {};
 
     constructor(options: ResolvedOptions<R>) {
         super({ sort: options.sort ?? undefined });
@@ -227,7 +226,7 @@ export class AVGridModel<R = any> extends Model<AVGridState<R>> {
     setSearchString = (searchString: string | undefined): void => {
         if (this.options.searchString === searchString) return;
         this.options.searchString = searchString;
-        this.models.rows.refilterRows();
+        this.models.focus.keepInView(this.models.rows.refilterRows);
     };
 
     /**

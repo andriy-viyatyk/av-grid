@@ -3002,7 +3002,7 @@ describe("another data set in one call", () => {
         const before = grid.getColumns();
         expect(() =>
             grid.setOptions({ columns: [{ key: "name" }], rows: {} as any }),
-        ).toThrow(/rows must be an array/);
+        ).toThrow(/`rows` must be an array/);
         expect(grid.getColumns()).toBe(before);
     });
 });

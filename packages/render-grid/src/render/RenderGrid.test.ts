@@ -947,16 +947,35 @@ describe("setOptions applies shell layout", () => {
         expect(grid.container.style.maxHeight).toBe("260px");
     });
 
-    it("reapplies growToWidth and the overflow that follows fitToWidth", () => {
-        const { grid } = track(createGrid());
+    it("reapplies growToWidth and the overflow that follows fitToWidth", async () => {
+        const { grid } = track(createGrid({ columnWidth: () => "10%" }));
 
         expect(grid.container.style.maxWidth).toBe("unset");
         expect(grid.container.style.overflowX).toBe("auto");
 
         grid.setOptions({ growToWidth: "320px", fitToWidth: true });
+        await nextFrame();
 
         expect(grid.container.style.maxWidth).toBe("320px");
         expect(grid.container.style.overflowX).toBe("hidden");
+    });
+
+    it("scrolls sideways under fitToWidth when the columns do not fit", async () => {
+        // Ten columns of 100px in a viewport of 500.
+        const { grid } = track(createGrid({ fitToWidth: true }));
+        expect(grid.container.style.overflowX).toBe("auto");
+
+        grid.setOptions({ columnCount: 4 });
+        await nextFrame();
+        expect(grid.container.style.overflowX).toBe("hidden");
+    });
+
+    it("renames the root, and takes the name off again", () => {
+        const { grid } = track(createGrid({ name: "one" }));
+        grid.setOptions({ name: "two" });
+        expect(grid.root.getAttribute("data-name")).toBe("two");
+        grid.setOptions({ name: undefined });
+        expect(grid.root.hasAttribute("data-name")).toBe(false);
     });
 
     it("goes back to filling when the layout fields are cleared", () => {
