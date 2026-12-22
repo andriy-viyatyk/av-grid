@@ -1,6 +1,6 @@
 {
     "name": "av-render-grid",
-    "version": "2.15.1",
+    "version": "2.16.0",
     "description": "Framework-agnostic DOM virtualization engine: lists and grids of 100k+ rows, pooled cells, sticky edges. The engine under av-grid. No dependencies, no CSS.",
     "license": "MIT",
     "author": "Andriy Viyatyk (https://github.com/andriy-viyatyk)",

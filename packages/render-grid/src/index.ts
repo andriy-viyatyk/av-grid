@@ -92,4 +92,4 @@ export { AsyncRef } from "./core/AsyncRef";
 export * from "./render/types";
 
 /** Bumped on release, in lockstep with `av-grid`; `scripts/sync-version.mjs` writes it. */
-export const version = "2.15.1";
+export const version = "2.16.0";
