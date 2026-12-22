@@ -25,7 +25,7 @@
  * this class is the logic they call.
  */
 
-import { columnDisplayValue, copyText } from "../cellValue";
+import { columnDisplayValue, copyText, readsAsRendered } from "../cellValue";
 import {
     type ClipboardTable,
     GRID_CLIPBOARD_TYPE,
@@ -37,7 +37,7 @@ import {
 import { recordsToCsv } from "../core/csv";
 import { isCommandKey } from "../core/keys";
 import { isChromeColumn } from "../gridUtils";
-import type { CellContext, Column } from "../types";
+import type { CellContext, ChangeSource, Column } from "../types";
 import type { AVGridModel } from "./AVGridModel";
 import type { CellBlock } from "./WriteModel";
 
@@ -208,9 +208,7 @@ export class CopyPasteModel<R> {
         const path = this.model.models.tree.pathOf(column, row);
         if (path !== undefined) return path;
 
-        if (column.formatValue || column.displayFormat || !column.render) {
-            return columnDisplayValue(column, row);
-        }
+        if (!readsAsRendered(column)) return columnDisplayValue(column, row);
 
         const rendered = column.render(
             this.cellContext(column, row, rowIndex, colIndex),
@@ -415,14 +413,15 @@ export class CopyPasteModel<R> {
      * was copied.
      */
     async cut(): Promise<boolean> {
-        const { rows, write } = this.model.models;
+        const { rows, write, changes } = this.model.models;
+        const { source } = changes;
         const cells = this.model.options.editable ? write.selectedCells() : undefined;
         if (!cells) return this.copySelection();
 
         const untrack = rows.track(cells.rows);
         try {
             const copied = await this.copySelection();
-            if (copied) write.clearCells(cells);
+            if (copied) changes.action("cut", () => write.clearCells(cells, "cut"), source);
             return copied;
         } finally {
             untrack();
@@ -452,7 +451,8 @@ export class CopyPasteModel<R> {
      * Pastes into the cells that were selected when it was called, as `cut` does.
      */
     async paste(): Promise<boolean> {
-        const { rows, write } = this.model.models;
+        const { rows, write, changes } = this.model.models;
+        const { source } = changes;
         const cells = write.selectedCells();
         if (!cells) return false;
 
@@ -464,7 +464,7 @@ export class CopyPasteModel<R> {
             } catch {
                 return false;
             }
-            return text ? this.pasteInto(cells, readClipboard(text)) : false;
+            return text ? this.pasteInto(cells, readClipboard(text), source) : false;
         } finally {
             untrack();
         }
@@ -495,14 +495,20 @@ export class CopyPasteModel<R> {
         return cells && text ? this.pasteInto(cells, textTable(text)) : false;
     }
 
-    private pasteInto(selected: CellBlock<R>, table: ClipboardTable): boolean {
+    private pasteInto(
+        selected: CellBlock<R>,
+        table: ClipboardTable,
+        source?: ChangeSource,
+    ): boolean {
         // A grid destroyed while the clipboard was being read. Asked before anything is added.
         if (this.model.disposed) return false;
 
         // Adding rows and columns to make room runs host code too.
-        const untrack = this.model.models.rows.track(selected.rows);
+        const { rows, changes } = this.model.models;
+        const untrack = rows.track(selected.rows);
         try {
-            return this.pasteTable(selected, table);
+            // One change, with the rows and columns it needed.
+            return changes.action("paste", () => this.pasteTable(selected, table), source);
         } finally {
             untrack();
         }
@@ -519,6 +525,7 @@ export class CopyPasteModel<R> {
         const changed = this.model.models.write.writeCells(
             target,
             (_row, _column, r, c) => table.cell(r % rowCount, c % colCount),
+            "paste",
         );
 
         // The selection moves to what was pasted whether or not any value differed — the user

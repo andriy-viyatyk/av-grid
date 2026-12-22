@@ -17,8 +17,10 @@ import type {
     CellContext,
     CellEditEvent,
     CellFocus,
+    ChangeSource,
     ClassValue,
     Column,
+    DataChangeEvent,
     DeleteColumnsEvent,
     DeleteRowsEvent,
     Filter,
@@ -179,6 +181,29 @@ export interface AVGridOptions<R = any> {
      * nothing at all.
      */
     onInvalidEdit?: ((edit: InvalidEditEvent<R>) => void) | undefined;
+
+    /**
+     * The data has changed. Fires **after** the change and **once per action**: once for a paste of
+     * a thousand cells that also added rows, once for a call of `grid.addRows()`.
+     *
+     * ```js
+     * AVGrid.create(el, {
+     *     rows,
+     *     editable: true,
+     *     onDataChange: () => save(grid.getRows()),
+     * });
+     * ```
+     *
+     * `e.reason` says what was done, `e.source` whether the user did it or your code, and the lists
+     * say what is different now. It is for what the grid changes. Rows and columns *you* hand over,
+     * with `setRows()`, `setColumns()` or `setOptions()`, are not reported back to you. Neither is a
+     * repaint, a sort, a filter, or a change that was refused.
+     *
+     * `onEdit`, `onAddRows`, `onDeleteRows` and the column ones come before the change and can refuse
+     * it. The blank row that `↓` adds (`provisional` there) is reported here when something is entered
+     * into it, and never if nothing is.
+     */
+    onDataChange?: ((e: DataChangeEvent<R>) => void) | undefined;
 
     // -----------------------------------------------------------------------
     // Adding and deleting rows and columns
@@ -694,13 +719,26 @@ export interface AVGridOptions<R = any> {
      * setting the filters the grid already has does nothing, so an echo cannot loop.
      */
     onFiltersChange?: ((filters: Filter[]) => void) | undefined;
+    /** A column is being resized. Fires for every step of the drag. */
     onColumnResize?: ((columnKey: string, width: number) => void) | undefined;
+    /**
+     * The user has finished resizing a column: the pointer was let go, once per drag, with the width
+     * the column has now. This is where to save it.
+     *
+     * ```js
+     * onColumnResizeEnd: () => save(grid.getColumnState())
+     * ```
+     */
+    onColumnResizeEnd?: ((columnKey: string, width: number) => void) | undefined;
     onColumnsReorder?: ((sourceKey: string, targetKey: string) => void) | undefined;
     /**
      * Fires after any change to the column set, whatever caused it. Setting columns equal to the
      * current ones is not a change, so an echo cannot loop.
+     *
+     * `source` says who made it: `"user"` for a resize, a reorder or a column added in the grid,
+     * `"api"` for your own `setColumns()`, `setOptions()`, `addColumns()` or `applyColumnState()`.
      */
-    onColumnsChange?: ((columns: Column<R>[]) => void) | undefined;
+    onColumnsChange?: ((columns: Column<R>[], source: ChangeSource) => void) | undefined;
     /** Initial viewport offset, applied after the first measured paint. Read at `create()` alone. */
     initialScroll?: { top: number; left: number } | undefined;
     /** Called after scroll events that the visible grid acts on. */
@@ -763,6 +801,18 @@ export interface AVGridOptions<R = any> {
      * wants Cut/Paste/Spelling, which only the platform can offer.
      */
     disableContextMenu?: boolean | undefined;
+    /**
+     * Your own icons for the built-in items of the context menu, by item id.
+     *
+     * ```js
+     * menuIcons: { "avg-copy": copySvg, "avg-delete-rows": trashElement, "avg-paste": undefined }
+     * ```
+     *
+     * An icon is a string of markup or a `Node`, as in any `MenuItem`, and `undefined` takes the
+     * icon away. An id that is not named keeps the grid's icon. The items `onGridContextMenu` gets
+     * have these icons too. The ids are in `docs/api.md`.
+     */
+    menuIcons?: Record<string, MenuItem["icon"]> | undefined;
     /**
      * Extra class names for a cell, applied on top of the built-in state classes.
      *
@@ -841,14 +891,14 @@ type FunctionOptionKeys = {
  * Pass those four with a stable identity (a module-level function, or `useCallback`), because an
  * adapter has no choice but to treat them as ordinary options.
  *
- * Two members are on the paint path — `onCellClass` and `rowClass` are consulted per *cell*, and
- * their presence alone makes the cell renderer build a context object it otherwise skips. An
+ * The presence of a few of them costs work all the same: see {@link PAINT_PATH_CALLBACK_KEYS}. An
  * adapter should install proxies for those only when the host actually supplies them.
  */
 export const CALLBACK_OPTION_KEYS = [
     "onSelectionChange",
     "onEdit",
     "onInvalidEdit",
+    "onDataChange",
     "onAddRows",
     "onDeleteRows",
     "onAddColumns",
@@ -857,6 +907,7 @@ export const CALLBACK_OPTION_KEYS = [
     "onFiltersChange",
     "filterLabel",
     "onColumnResize",
+    "onColumnResizeEnd",
     "onColumnsReorder",
     "onColumnsChange",
     "onVisibleRowsChange",
@@ -877,13 +928,17 @@ export const CALLBACK_OPTION_KEYS = [
 export type CallbackOptionKey = (typeof CALLBACK_OPTION_KEYS)[number];
 
 /**
- * The subset of {@link CALLBACK_OPTION_KEYS} the cell renderer consults per painted cell, and
- * whose presence alone costs work. An adapter proxies these only when the host supplies them.
+ * The subset of {@link CALLBACK_OPTION_KEYS} whose presence alone costs work for every cell. An
+ * adapter proxies these only when the host supplies them.
+ *
+ * The class hooks cost it per painted cell, because the cell renderer builds a context object for
+ * them. `onDataChange` costs it per written cell, because the grid keeps a list of what it wrote.
  */
 export const PAINT_PATH_CALLBACK_KEYS = [
     "onCellClass",
     "rowClass",
     "footerRowClass",
+    "onDataChange",
 ] as const satisfies readonly CallbackOptionKey[];
 
 /** The function options deliberately left out of {@link CALLBACK_OPTION_KEYS} — see its table. */

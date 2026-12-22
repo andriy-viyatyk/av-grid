@@ -34,6 +34,8 @@
  * added at most once per document.
  */
 
+import { columnDisplayText, readsAsRendered } from "./cellValue";
+import { columnState, withColumnState } from "./columnState";
 import { isChromeColumn, isPinnedLeft, sortAsList } from "./gridUtils";
 import { GroupHeader } from "./view/GroupHeader";
 import { AVGridModel } from "./model/AVGridModel";
@@ -44,10 +46,11 @@ import {
     type RowAlign,
 } from "av-render-grid";
 import { injectStyles } from "./styles/av-grid.css";
-import { renderDataCell, renderFooterCell } from "./view/DataCell";
+import { isTextCut, renderDataCell, renderFooterCell } from "./view/DataCell";
 import { renderHeaderCell } from "./view/HeaderCell";
 import { GridInteractions } from "./view/GridInteractions";
 import { createDefaultEditor } from "./view/DefaultEditFormatter";
+import { SELECT_COLUMN_KEY } from "./view/SelectColumn";
 import {
     showFilterPopover,
     type ShowFilterPopoverOptions,
@@ -59,16 +62,20 @@ import { applyOptions, engineOptions, resolveOptions, type OptionTarget } from "
 import {
     AVGridError,
     columnKeys,
+    failUnknownColumn,
     resolveContainer,
     validateColumns,
+    validateColumnState,
     validateRows,
     validateSort,
 } from "./validate";
 import type {
     Alignment,
+    CellAt,
     CellEdit,
     CellFocus,
     Column,
+    ColumnState,
     DataType,
     Filter,
     SortState,
@@ -431,12 +438,47 @@ export class AVGrid<R = any> {
         return this.model.options.columns;
     }
 
+    /**
+     * The layout of the columns, as plain JSON: every column in its order, with its width and whether
+     * it is hidden. What a user has changed, ready to be stored.
+     *
+     * ```js
+     * const save = () => (localStorage.layout = JSON.stringify(grid.getColumnState()));
+     * AVGrid.create(el, { rows, columns, onColumnResizeEnd: save, onColumnsReorder: save });
+     * // and on the next visit
+     * grid.applyColumnState(JSON.parse(localStorage.layout));
+     * ```
+     */
+    getColumnState(): ColumnState[] {
+        return columnState(this.model.options.columns);
+    }
+
+    /**
+     * Give the columns the order, the widths and the visibility of a stored state.
+     *
+     * It is made for a state that is older than the columns. A key that no column has is skipped. A
+     * column the state does not name stays as it is, behind the column it follows now. Pinned columns
+     * keep to their edge and their width in pixels. A `width` or a `hidden` that is left out changes
+     * nothing. A state that says what the grid shows already is not a change and reports none.
+     */
+    applyColumnState(state: readonly ColumnState[]): void {
+        const checked = validateColumnState(state);
+        if (!this.alive("grid.applyColumnState()")) return;
+        this.asApi(() =>
+            this.model.setColumns(withColumnState(this.model.options.columns, checked)),
+        );
+    }
+
     setColumns(columns: Column<R>[]): void {
         if (!this.alive("grid.setColumns()")) return;
         const { rows, columns: current, externalFilter } = this.model.options;
-        this.model.setColumns(
-            validateColumns<R>(columns, rows, columnKeys(current), Boolean(externalFilter)),
+        const checked = validateColumns<R>(
+            columns,
+            rows,
+            columnKeys(current),
+            Boolean(externalFilter),
         );
+        this.asApi(() => this.model.setColumns(checked));
     }
 
     // -----------------------------------------------------------------------
@@ -464,13 +506,13 @@ export class AVGrid<R = any> {
             );
         }
         if (!this.alive("grid.addRows()")) return [];
-        return this.model.models.structure.addRows(rows, index, true);
+        return this.asApi(() => this.model.models.structure.addRows(rows, index, true));
     }
 
     /** Add one blank row, built by `options.newRow`, and focus it. */
     addRow(index?: number): R | undefined {
         if (!this.alive("grid.addRow()")) return undefined;
-        return this.model.models.structure.addBlankRows(1, index)[0];
+        return this.asApi(() => this.model.models.structure.addBlankRows(1, index)[0]);
     }
 
     /** Delete rows by key — the value `getRowKey` returns. Returns whether anything went. */
@@ -482,38 +524,36 @@ export class AVGrid<R = any> {
             );
         }
         if (!this.alive("grid.deleteRows()")) return false;
-        return this.model.models.structure.deleteRows([...rowKeys], true);
+        return this.asApi(() => this.model.models.structure.deleteRows([...rowKeys], true));
     }
 
     /** Delete the rows the *cell* selection covers. What ctrl+Delete does. */
     deleteSelectedRows(): boolean {
         if (!this.alive("grid.deleteSelectedRows()")) return false;
-        return this.model.models.structure.deleteSelectedRows();
+        return this.asApi(() => this.model.models.structure.deleteSelectedRows());
     }
 
     /** Insert columns, at an index into `getColumns()`. Omit the index to append. */
     addColumns(columns: Column<R>[], index?: number): Column<R>[] {
         if (!this.alive("grid.addColumns()")) return [];
-        return this.model.models.structure.addColumns(
-            validateColumns<R>(
-                columns,
-                this.model.options.rows,
-                new Set(columns.map((c) => String(c?.key))),
-                Boolean(this.model.options.externalFilter),
-            ),
-            index,
+        const checked = validateColumns<R>(
+            columns,
+            this.model.options.rows,
+            new Set(columns.map((c) => String(c?.key))),
+            Boolean(this.model.options.externalFilter),
         );
+        return this.asApi(() => this.model.models.structure.addColumns(checked, index));
     }
 
     /** Add one blank column, built by `options.newColumn`. */
     addColumn(index?: number): Column<R> | undefined {
         if (!this.alive("grid.addColumn()")) return undefined;
-        return this.model.models.structure.addBlankColumns(1, index)[0];
+        return this.asApi(() => this.model.models.structure.addBlankColumns(1, index)[0]);
     }
 
     deleteColumns(columnKeys: readonly string[]): boolean {
         if (!this.alive("grid.deleteColumns()")) return false;
-        return this.model.models.structure.deleteColumns([...columnKeys]);
+        return this.asApi(() => this.model.models.structure.deleteColumns([...columnKeys]));
     }
 
     // -----------------------------------------------------------------------
@@ -745,7 +785,31 @@ export class AVGrid<R = any> {
      */
     setCellValue(rowIndex: number, colIndex: number, value: any): boolean {
         if (!this.alive("grid.setCellValue()")) return false;
-        return this.model.models.editing.editCellAt(rowIndex, colIndex, value);
+        return this.asApi(() =>
+            this.model.models.editing.editCellAt(rowIndex, colIndex, value),
+        );
+    }
+
+    /**
+     * `setCellValue` for a cell named by its keys: the row key `getRowKey` returns, and a column key.
+     *
+     * ```js
+     * grid.setCellValueByKey("42", "status", "closed");
+     * ```
+     *
+     * The same rules, so the grid has to be `editable` and the column not `readonly`. It reaches a row
+     * that a search or a filter hides, and a hidden column. `false` when no row has that key; a column
+     * key that no column has is a mistake and throws.
+     *
+     * The rows are gone through to find the key. For thousands of cells, change your rows and call
+     * `setRows()`.
+     */
+    setCellValueByKey(rowKey: string, columnKey: string, value: any): boolean {
+        if (!this.alive("grid.setCellValueByKey()")) return false;
+        this.requireColumn(columnKey, "grid.setCellValueByKey()");
+        return this.asApi(() =>
+            this.model.models.editing.editCellByKey(rowKey, columnKey, value),
+        );
     }
 
     // -----------------------------------------------------------------------
@@ -789,7 +853,7 @@ export class AVGrid<R = any> {
      */
     paste(): Promise<boolean> {
         if (!this.alive("grid.paste()")) return Promise.resolve(false);
-        return this.model.models.copyPaste.paste();
+        return this.asApi(() => this.model.models.copyPaste.paste());
     }
 
     /**
@@ -807,7 +871,7 @@ export class AVGrid<R = any> {
      */
     pasteText(text: string): boolean {
         if (!this.alive("grid.pasteText()")) return false;
-        return this.model.models.copyPaste.pasteText(text);
+        return this.asApi(() => this.model.models.copyPaste.pasteText(text));
     }
 
     /**
@@ -816,7 +880,7 @@ export class AVGrid<R = any> {
      */
     cut(): Promise<boolean> {
         if (!this.alive("grid.cut()")) return Promise.resolve(false);
-        return this.model.models.copyPaste.cut();
+        return this.asApi(() => this.model.models.copyPaste.cut());
     }
 
     // -----------------------------------------------------------------------
@@ -851,6 +915,26 @@ export class AVGrid<R = any> {
     focusCell(rowIndex: number, colIndex: number, withScroll = false): void {
         if (!this.alive("grid.focusCell()")) return;
         this.model.models.focus.focusCell(rowIndex, colIndex, withScroll);
+    }
+
+    /**
+     * Focus the cell with these keys, discarding any selection. Returns whether it could: a row that a
+     * search or a filter hides, or a hidden column, has no cell to focus, and the focus stays where it
+     * is. A column key that no column has throws.
+     *
+     * ```js
+     * grid.focusCellByKey("42", "status", true);   // and scroll it into view
+     * ```
+     */
+    focusCellByKey(rowKey: string, columnKey: string, withScroll = false): boolean {
+        if (!this.alive("grid.focusCellByKey()")) return false;
+        this.requireColumn(columnKey, "grid.focusCellByKey()");
+        const { rows, columns, focus } = this.model.models;
+        const rowIndex = rows.refByKey(rowKey)?.index ?? -1;
+        const colIndex = columns.indexOfKey(columnKey);
+        if (rowIndex < 0 || colIndex < 0) return false;
+        focus.focusCell(rowIndex, colIndex, withScroll);
+        return true;
     }
 
     /** Select a rectangle of cells. The focus lands on the end corner, as after a drag. */
@@ -895,7 +979,7 @@ export class AVGrid<R = any> {
     setOptions(options: Partial<AVGridOptions<R>>): void {
         if (!this.alive("grid.setOptions()")) return;
 
-        const engine = applyOptions<R>(this.optionTarget, options);
+        const engine = this.asApi(() => applyOptions<R>(this.optionTarget, options));
         if (this.destroyed) return;
         if (Object.keys(engine).length) this.render.setOptions(engine);
         if ("height" in engine) this.fillHostWhenShown();
@@ -993,6 +1077,36 @@ export class AVGrid<R = any> {
             scrollLeft: offset.x,
             width: size.width ?? 0,
             height: size.height ?? 0,
+        };
+    }
+
+    /**
+     * The data cell an element is in: what is under the pointer, for a tooltip or a menu of your own.
+     *
+     * ```js
+     * grid.element.addEventListener("pointermove", (e) => {
+     *     const cell = grid.getCellAt(e.target);
+     *     tooltip.show(cell?.truncated ? cell.text : undefined);
+     * });
+     * ```
+     *
+     * `undefined` for everything else in the grid: a header, a footer row, the checkbox column, the
+     * empty area. The answer is a snapshot. Cell elements are used again for other cells while the
+     * grid scrolls, so ask again and compare `rowKey` rather than `element`.
+     */
+    getCellAt(element: EventTarget | null | undefined): CellAt<R> | undefined {
+        const cell = this.interactions.dataCellAt(element ?? null);
+        const context = cell && this.model.cellContext(cell.row, cell.col);
+        if (!context || String(context.column.key) === SELECT_COLUMN_KEY) return undefined;
+
+        const { column, row } = context;
+        return {
+            ...context,
+            element: cell.el,
+            text: readsAsRendered(column)
+                ? (cell.el.textContent ?? "")
+                : columnDisplayText(column, row),
+            truncated: isTextCut(cell.el),
         };
     }
 
@@ -1134,6 +1248,16 @@ export class AVGrid<R = any> {
     // -----------------------------------------------------------------------
     // Internals
     // -----------------------------------------------------------------------
+
+    /** Every method that changes rows, cells or columns runs in this. It names the source. */
+    private asApi<T>(run: () => T): T {
+        return this.model.models.changes.fromApi(run);
+    }
+
+    private requireColumn(columnKey: string, method: string): void {
+        if (this.model.models.columns.columnByKey(columnKey)) return;
+        failUnknownColumn(columnKey, this.model.options.columns, method);
+    }
 
     private injectStyles(): void {
         if (this.model.options.injectStyles !== false) injectStyles(this.host.ownerDocument);

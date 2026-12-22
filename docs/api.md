@@ -205,6 +205,7 @@ once — `getSelected()` for the first, `getSelection()` for the second.
 | `editable` | `boolean` | `false` | Let the user edit cells in place. |
 | `onEdit` | `(e: CellEditEvent<R>) => void \| boolean` | — | Fires once per committed cell, **before** the write. Return `false` to reject it. |
 | `onInvalidEdit` | `(e: InvalidEditEvent<R>) => void` | — | What the user entered was not written; `e.reason` says why. It could not be coerced to the column's type (`"invalid"`), or its row or column was removed while the editor was open (`"rowRemoved"`, `"columnRemoved"`). Default is to do nothing — a library should not beep uninvited. |
+| `onDataChange` | `(e: DataChangeEvent<R>) => void` | — | The data has changed. **After** the change, once per action. See [Saving what changed](#saving-what-changed--ondatachange). |
 
 ```js
 AVGrid.create(el, {
@@ -322,6 +323,56 @@ onAddRows: (e) => { if (!e.provisional) save(); },
 onDeleteRows: (e) => { if (!e.provisional) save(); },
 onEdit: () => save(),
 ```
+
+`onDataChange` does not have the distinction to make: it reports such a row with the first value in it.
+
+### Saving what changed — `onDataChange`
+
+`onEdit`, `onAddRows` and the others come before a change, once per cell or list, and can refuse it.
+`onDataChange` comes **after** it and **once per action**: one paste of a thousand cells that also added
+rows is one event, sent when the values are in the rows, the rows are in `getRows()` and the selection
+is where it ends up. It is the place to save.
+
+```js
+const grid = AVGrid.create(el, {
+    rows,
+    editable: true,
+    canAddRows: true,
+    onDataChange: () => save(grid.getRows()),
+});
+```
+
+```ts
+interface DataChangeEvent<R> {
+    reason: "edit" | "paste" | "cut" | "clear" | "addRows" | "deleteRows" | "addColumns" | "deleteColumns";
+    source: "user" | "api";
+    edits: CellEditEvent<R>[];      // `value` is what the cell holds now
+    addedRows: R[];
+    deletedRows: R[];
+    addedColumns: Column<R>[];
+    deletedColumns: Column<R>[];
+}
+```
+
+The lists are always arrays, empty when nothing of the kind happened. `"clear"` is the Delete key, and a
+toggled checkbox is an `"edit"`.
+
+| Question | Answer |
+|---|---|
+| Your own calls | Fire it too, with `source: "api"`: `setCellValue()`, `addRows()`, `pasteText()` and the rest. A call made inside a callback has an event of its own. |
+| `commitEdit()` | `source: "user"`. The text in an editor is the user's, whoever closes the editor. |
+| What you hand over | Is not reported back: `setRows()`, `setColumns()`, `setOptions()`, `applyColumnState()`. |
+| A refused change | Is not there. When some cells of a paste were refused, `edits` has the others, and with nothing left there is no event. |
+| `onEdit` returned `false` because you write yourself | A value that is in the row when `onEdit` returns is reported, as you wrote it. One that you write later is not. |
+| `onAddRows` / `onDeleteRows` returned `false` because you do it yourself | Not reported: the grid did nothing. |
+| You replaced row objects in `onEdit` | `row`, `addedRows` and `value` are of the objects the grid has now. |
+| The blank row of `ArrowDown` and `Tab` | Not reported while it is blank. The first value in it is one event with the edit *and* the row in `addedRows`. |
+| `rowKey`, `rowIndex`, `colIndex` of an edit | From before the write, as in `onEdit`. They differ when the key itself was edited. |
+| A callback threw | What was written before it is reported. |
+| A repaint, a sort, a filter, a selection | Never. |
+
+It costs nothing when it is not there. With it, a paste over 300,000 cells takes about 40 ms longer,
+which is the list of them.
 
 ### Clipboard
 
@@ -604,6 +655,7 @@ stable identity. See [react-api.md](react-api.md#which-props-are-callbacks).
 | `getContextMenuItems` | `(e: GridContextMenuEvent<R>) => MenuItem[]` | Extra items **above** the built-in ones. Called every time the menu opens. |
 | `onGridContextMenu` | `(e: GridContextMenuEvent<R>, items: MenuItem[]) => void` | Draw the menu yourself. Suppresses the grid's menu **and** the browser's. |
 | `disableContextMenu` | `boolean` | Leave right-click alone: the browser's own menu appears. |
+| `menuIcons` | `Record<string, Node \| string \| undefined>` | Your icons for the built-in items, by [item id](#the-built-in-item-ids). |
 
 See [The context menu](#the-context-menu).
 
@@ -622,9 +674,11 @@ See [The context menu](#the-context-menu).
 | `onSortChange` | `(sort: SortColumn \| undefined) => void` | The sort changed. |
 | `onFiltersChange` | `(filters: Filter[]) => void` | The filters changed — from the API, a funnel or a chip alike. Receives the normalized list, safe to hand straight back to `setFilters()`. |
 | `filterLabel` | `(filter, column, defaultText) => string \| undefined` | A filter-bar chip is drawn. Return your word for it, or `undefined` to keep the built-in text. See [The filter bar](#the-filter-bar). |
-| `onColumnResize` | `(columnKey: string, width: number) => void` | A column was resized. |
+| `onColumnResize` | `(columnKey: string, width: number) => void` | A column is being resized: once per step of the drag. |
+| `onColumnResizeEnd` | `(columnKey: string, width: number) => void` | The drag is over: once, with the width the column has now. Not for a press on the grip that moved nothing, nor for a width you set. This is where to save it. |
 | `onColumnsReorder` | `(sourceKey: string, targetKey: string) => void` | Columns were dragged into a new order. |
-| `onColumnsChange` | `(columns: Column<R>[]) => void` | Any change to the column set, whatever caused it. Setting columns equal to the current ones is not a change, so echoing the value back cannot loop. |
+| `onColumnsChange` | `(columns: Column<R>[], source: "user" \| "api") => void` | Any change to the column set, whatever caused it. `source` is `"user"` for a resize, a reorder, or a column added or deleted in the grid, and `"api"` for your own `setColumns()`, `setOptions()`, `applyColumnState()`, `addColumns()` and `deleteColumns()`. Setting columns equal to the current ones is not a change, so echoing the value back cannot loop. |
+| `onDataChange` | `(e: DataChangeEvent<R>) => void` | Values, rows or columns were changed. See [Saving what changed](#saving-what-changed--ondatachange). |
 | `onVisibleRowsChange` | `(rows: readonly R[]) => void` | The displayed row set changed — a sort, a filter, or `setRows()`, also while an edit holds the order. Not for a column that was resized or moved. |
 | `onScrollChange` | `(scroll: { scrollTop: number; scrollLeft: number }) => void` | Called after each scroll event the visible grid acts on. No call while the grid is hidden. |
 | `onFocusChange` | `(focus: CellFocus<R> \| undefined) => void` | The focused cell or the range around it changed. Once per cell during a drag, not once per pointer move. |
@@ -1263,6 +1317,39 @@ what `getRowKey` returns.
 | `setRows(rows)` | `void` | Keeps the scroll position, also when new rows move the focused one, and repaints without a teardown. After an edit in a sorted or filtered grid it also keeps the order of the rows already shown — see [Editing](#editing). |
 | `getColumns()` | `Column<R>[]` | Without the checkbox column — that one is the grid's. |
 | `setColumns(columns)` | `void` | Validated exactly as at `create()`, against the current rows. To change the data set, pass `columns` and `rows` to one `setOptions()` call: the new columns are then checked and measured against the new rows. The rows are searched, filtered and sorted again only when a column they are searched, filtered or sorted by is another one than before: a new `width` or another order is not, and `hidden` counts only while there is a `searchString`. A change *behind* a column's function, such as a variable your `formatValue` reads, cannot be seen: follow it with `setRows(grid.getRows())`. |
+| `getColumnState()` | `ColumnState[]` | The layout: `{ key, width?, hidden }` per column, in order, hidden ones included. Plain JSON. |
+| `applyColumnState(state)` | `void` | Give the columns the order, widths and visibility of a stored state. |
+
+**Remembering the layout.** A resize, a reorder and a hidden column are all a user changes about the
+columns, and all three are in `getColumnState()`:
+
+```js
+const save = () => (localStorage.layout = JSON.stringify(grid.getColumnState()));
+const grid = AVGrid.create(el, {
+    rows,
+    columns,
+    onColumnResizeEnd: save,      // both are the user's, and fire once per drag
+    onColumnsReorder: save,
+});
+grid.applyColumnState(JSON.parse(localStorage.layout ?? "[]"));   // the next visit
+```
+
+`onColumnsChange` with `source === "user"` covers everything the user can do to the columns, adding and
+deleting included, but fires for every step of a resize.
+
+A stored state is older than the columns it comes back to, and is applied as far as it fits:
+
+| | |
+|---|---|
+| A key that no column has | Skipped. |
+| A column the state does not name | Keeps its width and visibility, and stays behind the column it follows now. |
+| `width` or `hidden` left out | That stays as it is. So `[{ key: "name", width: 200 }]` changes one width and nothing else. |
+| Pinned columns | Keep to their edge whatever place was saved, and keep a width in pixels over a percentage. `pinned` is yours to declare, so it is not in the state. |
+| Column groups | Stay together. |
+| The same layout as now | Not a change: no `onColumnsChange`. |
+| Not a state at all: no array, no `key`, a width such as `"wide"` | Throws, and changes nothing. |
+
+The sort and the filters are not in it: they have `getSort()` and `getFilters()`.
 
 ### Rows and columns
 
@@ -1430,6 +1517,7 @@ scrolled out from under an open popover re-anchors it to a different row.
 | `commitEdit()` | `void` | Write and close. |
 | `cancelEdit()` | `void` | Close, discarding what was typed. |
 | `setCellValue(rowIndex, colIndex, value)` | `boolean` | As if the user had edited it: validation, `onEdit` and the repaint all happen. |
+| `setCellValueByKey(rowKey, columnKey, value)` | `boolean` | The same for a cell named by its keys, also when a filter hides the row or the column is `hidden`. Like `setCellValue`, it needs an `editable` grid. `false` when no row has the key; an unknown column key throws. It looks through the rows for the key: for thousands of cells, change your rows and call `setRows()`. |
 
 ### Clipboard
 
@@ -1531,6 +1619,27 @@ grid.element.addEventListener("keydown", (e) => {
 | `setFocus(focus \| undefined)` | `void` | Keys alone are enough, and they win over the indices — see below. Identical to `setOptions({ focus })`. |
 | `clearFocus()` | `void` | |
 | `focusCell(rowIndex, colIndex, withScroll?)` | `void` | Discards any selection. |
+| `focusCellByKey(rowKey, columnKey, withScroll?)` | `boolean` | The same by keys. `false`, with the focus left where it is, when the row or the column is not displayed. An unknown column key throws. |
+| `getCellAt(element)` | `CellAt<R> \| undefined` | The data cell an element is in. See below. |
+
+**What is under the pointer.** `getCellAt` takes any element, usually `event.target`, and answers with the
+[`CellContext`](#render--custom-cell-content) of the data cell around it, and three things more:
+
+```js
+grid.element.addEventListener("pointermove", (e) => {
+    const cell = grid.getCellAt(e.target);
+    if (cell?.truncated) tooltip.show(cell.text, cell.element.getBoundingClientRect());
+    else tooltip.hide();
+});
+```
+
+| | |
+|---|---|
+| `element` | The cell's element. Read it now and do not keep it: it shows another cell after a scroll. Compare `rowKey` to see whether the pointer is over another row. |
+| `text` | What the cell reads as: [`columnDisplayText()`](#helpers), or the text of what `render` drew when the column has neither `formatValue` nor `displayFormat`. A boolean reads `true` or `false`. |
+| `truncated` | The text ends in an ellipsis. A `render` column is measured when it wraps its text in `<span class="avg-cell-text">`, which is also what gives it the ellipsis. |
+
+It is `undefined` for a header, a footer row, the checkbox column and everything outside the grid.
 | `selectRange(rowStart, colStart, rowEnd, colEnd)` | `void` | The focus lands on the end corner, as after a drag. |
 | `getSelection()` | `GridSelection<R> \| undefined` | The selected rows and columns, with their index ranges. |
 | `focus()` | `void` | Give the grid keyboard **DOM** focus, so arrow keys reach it without a click first. The focused cell and the selection are untouched — this is `grid.element.focus({ preventScroll: true })` and nothing else. Rarely needed: any press inside the grid already does it, unless the press lands on a control that takes focus itself — an open editor, or a `<button>` a `render` hook drew. |
@@ -1749,7 +1858,8 @@ Which callbacks can **veto** by returning `false`, and which are notifications:
 | `onFocusChange` | After | — |
 | `onSortChange` | After — one `SortColumn`, or an array with `multiSort: true` | — |
 | `onFiltersChange` | After | — |
-| `onColumnResize` / `onColumnsReorder` / `onColumnsChange` | After | — |
+| `onColumnResize` / `onColumnResizeEnd` / `onColumnsReorder` / `onColumnsChange` | After | — |
+| `onDataChange` | After all of one action | — |
 | `onVisibleRowsChange` | After | — |
 | `onCellClick` / `onCellDoubleClick` / `onCellContextMenu` | On the gesture | — |
 
@@ -1820,6 +1930,23 @@ is rejected.
 A filter is resolved against the **full** column array, `hidden` columns included — the same set at
 `create()` and on every setter, so hiding a filtered column never makes its filter "unknown". See
 [`hidden`](#hidden).
+
+**A filter outlives its column.** `setColumns()` without a filtered column leaves the filter where it is:
+its chip stays in the filter bar, and it goes on filtering by `row[columnKey]`. Clearing it is up to you or
+the user. A key that no column has is therefore accepted by `setFilters()`, `applyFilter()` and
+`setOptions({ filters })` **while the grid holds a filter on it**, so what `getFilters()` gave can always
+be handed back, as it is or with another value. What the column would have said — the type, the name, the
+format — is taken from the filter that is held.
+
+| | |
+|---|---|
+| A key that no column has and no filter is held for | Throws `Unknown column`, as a typo should. |
+| A filter restored before its column is there | The same: nothing is held yet. Give the columns first, or declare the column with `hidden: true`. |
+| An absent filter that was cleared and is set again | The same. |
+| Its chip, clicked | Opens the checklist, with what the filter holds and what the rows still have, or the text filter. For a `FilterDefinition` of the column nothing can open: the definition went with the column. Its ✕ works. |
+| Its text, for such a definition | The type's name from the next redraw on. `filterLabel` can say more. |
+| Such a filter's effect on the rows | None until the column is back, because `match` went with it. |
+| `persistFilters` | Stores it. A grid created without the column drops it with a warning. |
 
 ### The funnel
 
@@ -2312,18 +2439,21 @@ want to translate.
 | Add *n* columns | `avg-add-columns` |
 | Delete *n* columns | `avg-delete-columns` |
 
-**These are a stable contract** — they will not be renamed without a major version. The motivating
-case is a host menu that draws icons its own way, since `icon` here is markup or a node and a menu
-taking icon *components* cannot use either:
+**These are a stable contract** — they will not be renamed without a major version.
+
+**`menuIcons` puts your own icons on them**, in the grid's menu and in the items `onGridContextMenu`
+receives:
 
 ```js
-onGridContextMenu: (e, items) => {
-    for (const item of items) {
-        if (item.id === "avg-copy") item.icon = myIcons.copy;
-    }
-    myMenu.show(e.x, e.y, items);
-}
+AVGrid.create(el, {
+    rows,
+    menuIcons: { "avg-copy": copySvg, "avg-delete-rows": trashElement, "avg-paste": undefined },
+});
 ```
+
+A string of markup or a `Node`, as `icon` always is. `undefined` takes the icon away, an id you leave out
+keeps the grid's, and one that no item has does nothing. Your own items have their own `icon`, so they are
+not looked up. A menu that takes icon *components* still sets them by id in `onGridContextMenu`.
 
 The `avg-` prefix is deliberate. Host items from `getContextMenuItems` are prepended into the same
 array and `id` is what the menu uses for keyboard navigation, so a collision between a host id and
@@ -3007,6 +3137,7 @@ should not have to reimplement them.
 | `defaultCompare(propertyKey?)` | The comparator the grid sorts by. |
 | `filterRows(rows, columns, searchString?, filters?, filterColumns?)` | The whole filter pass. Returns the *same array* when nothing filters. `columns` is what the search runs over; `filterColumns` (default: `columns`) is where each filter's column is looked up — the grid passes its visible columns and its full set, so a filter on a `hidden` column still resolves to its column. |
 | `columnDisplayValue(column, row)` | What a cell shows before it is made a text: `formatValue` → `displayFormat` → `row[key]`. |
+| `columnDisplayText(column, row)` | The text of a cell, exactly as the grid draws it: empty for `null`, a date as the cell shows it, nothing for a zero with `hideZero`. `render` is not asked. |
 | `rowsToCsvText(rows, columns, withHeaders?, tabDelimiter?)` | Rows as CSV or TSV, for a file: a `Date` without a format is written as ISO, where `Ctrl+C` writes what the cell shows. |
 | `defaultValidate(column, row, value)` | The coercion applied when a column has no `validate`. |
 | `gridBoolean(v)` / `falseString(v)` | The grid's truthiness for boolean columns. |
@@ -3015,7 +3146,7 @@ should not have to reimplement them.
 | `detectColumnWidth(rows, key, headerName, options?)` | The width one column would be given, in pixels. `rows` are the raw rows, `key` the property read from each, `headerName` the label measured alongside them. `options`: `{ charWidth = 8, padding = 20, minWidth = 60, maxWidth = 300, sampleSize = 100 }`. |
 | `detectColumnWidths(rows, keys, options?)` | The same for several keys at once, returning `{ [key]: width }`. Each key is its own header label. |
 | `inferColumns` / `inferGetRowKey` / `inferRowKeyProperty` | What the grid infers from the rows. |
-| `validateFilters` | The normalization `setFilters()` applies. |
+| `validateFilters(filters, columns, held?)` | The normalization `setFilters()` applies. `held` is the filters whose columns may be missing. |
 | `recordsToCsv` / `csvToRecords` | Dependency-free CSV/TSV, Excel-compatible. |
 | `injectStyles(document?)` / `avGridCss` / `AVGRID_STYLE_ID` | The stylesheet, if you would rather place it yourself. |
 | `Observable` / `Model` / `Subscription` / `AsyncRef` | The framework-free primitives the models are built on. |
@@ -3057,8 +3188,8 @@ wrong, and lists what was available. When it was an option that was refused, `er
 AVGridError: columns[2] has no `key`. Every column needs one: { key: "name", name: "Name" }.
 ```
 
-**`console.warn`** is used where the grid can carry on: a column filter naming a column that does
-not exist, a `setOptions({ filterBar: true })` on a grid created without one, an `options`
+**`console.warn`** is used where the grid can carry on: a *stored* filter naming a column that does
+not exist (one you pass throws, see [A filter](#a-filter)), a `setOptions({ filterBar: true })` on a grid created without one, an `options`
 provider that rejects, and any mutating call on a destroyed grid (once per grid, not once per
 call).
 

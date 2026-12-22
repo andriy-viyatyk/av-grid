@@ -346,6 +346,9 @@ grid.model.scrollToRow(entries.length - 1, "bottom");
 grid.destroy();
 ```
 
+A list that is to stay at its end, a log for example, sets [`followTail`](#following-the-end--followtail)
+instead of that call.
+
 **Nominate a child, not the cell.** The engine writes the cell's `height` from what it currently
 believes the row to be, so measuring the cell reports that belief straight back and the row never
 grows. A child is laid out by its own content, which is the height the row actually needs. A
@@ -363,6 +366,7 @@ benchmark measures the same path it always did.
 | `getInitialRowHeight(row)` | A height already known from somewhere other than the DOM — a cached measurement, a value stored with the record. Used until the row is measured, so the first paint is close instead of uniform. Clamped like a measurement. It may change its answer at any time, so it is asked for every row without a measurement on every recompute: keep it a lookup. |
 | `preferMinHeightForNewRows` | Estimate a never-measured row at `minRowHeight` rather than at the last measured height. Right for a list that appends short entries to a tail the user is watching. |
 | `rowHeight` | The last-resort estimate, when there is no hint and nothing has been measured. Only a **number** is read here. |
+| `followTail` | Keep the end of the list in view while it grows. Default `false`. [Below](#following-the-end--followtail). |
 
 Everything else is `RenderGrid`'s option surface unchanged, `keepCellsAttached` and `watchHost`
 included. The members forwarded from the shell are `model`, `root`, `scrollElement`, `stats`,
@@ -381,6 +385,31 @@ needs no call.
 entries.splice(5, 1);
 grid.invalidate(5);
 ```
+
+#### Following the end — `followTail`
+
+```js
+const grid = new MeasuredRowGrid(host, { ...options, followTail: true, preferMinHeightForNewRows: true });
+
+entries.push(entry);
+grid.model.update({});            // the new row is in view, now and once it has its height
+```
+
+The list opens at its end and stays there while rows are appended, while they get their measured height,
+and when the viewport changes size. The new end is on screen in the same frame as the new rows.
+
+- **The user leaves by scrolling away**, with the wheel, the scrollbar or a key, also while rows arrive.
+  From then on the view is left alone. Scrolling back to the end starts it again.
+- **Your code counts the same.** `scrollToRow(20)` leaves the end, and
+  `grid.model.scrollToRow(last, "bottom")` is how a *to the end* button comes back to it.
+- **While everything fits in the viewport**, the end is in view, so it follows.
+- **`setOptions({ followTail: true })`** later goes to the end; `false` leaves the view where it is.
+
+Give `preferMinHeightForNewRows` with it, or a `getInitialRowHeight`. By default a row that has not been
+drawn is taken to be as high as the last one measured, so the end of a long list moves with every row,
+and a user who has scrolled away may find that the content has become shorter than where they were.
+
+A last row that is still being measured (50 ms) is cut off at its estimated height.
 
 **How it behaves.** One `ResizeObserver` watches every nominated element. A cell is measured
 synchronously when it is rendered, again when it is admitted, and once more in the following

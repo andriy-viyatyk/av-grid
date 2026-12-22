@@ -13,7 +13,8 @@
  * 2. skips a row that has meanwhile been removed, and stops when the grid is destroyed;
  * 3. marks what it touched once at the end, not once per cell — also when a callback threw, or
  *    the cells already written would keep showing their old values;
- * 4. reports each cell exactly as typing does: `validate`, then `onInvalidEdit` or `onEdit`.
+ * 4. reports each cell exactly as typing does: `validate`, then `onInvalidEdit` or `onEdit`. What has
+ *    changed in the end goes to `ChangeModel`.
  *
  * What a column makes of a text is `cellValue.ts`'s to say, and when a copied value is written as it
  * is, `clipboardTable.ts`'s.
@@ -23,7 +24,7 @@ import { parseValue, sameValue } from "../cellValue";
 import { CopiedValue, takesCopiedValue } from "../clipboardTable";
 import { isNullOrUndefined } from "../core/utils";
 import { isChromeColumn } from "../gridUtils";
-import type { Column, InvalidEditEvent } from "../types";
+import type { CellEditEvent, Column, DataChangeReason, InvalidEditEvent } from "../types";
 import type { AVGridModel } from "./AVGridModel";
 import type { RowRef } from "./RowsModel";
 
@@ -103,11 +104,20 @@ export class WriteModel<R> {
     writeCells = (
         block: CellBlock<R>,
         value: CellValue<R>,
+        reason: DataChangeReason = "edit",
         order: "rows" | "columns" = "rows",
     ): boolean => {
-        const { rows, columns } = block;
-        if (this.model.disposed || !rows.length || !columns.length) return false;
+        if (this.model.disposed || !block.rows.length || !block.columns.length) return false;
+        return this.model.models.changes.action(reason, () =>
+            this.writeBlock(block, value, order),
+        );
+    };
 
+    private writeBlock(
+        { rows, columns }: CellBlock<R>,
+        value: CellValue<R>,
+        order: "rows" | "columns",
+    ): boolean {
         const outcome: Outcome = { written: false, reported: false };
         const byRow = order === "rows";
         const outerCount = byRow ? rows.length : columns.length;
@@ -134,11 +144,11 @@ export class WriteModel<R> {
             release();
         }
         return outcome.written;
-    };
+    }
 
     /** Empty the cells — what Delete and cut do. */
-    clearCells = (block: CellBlock<R>): boolean =>
-        this.writeCells(block, () => undefined, "columns");
+    clearCells = (block: CellBlock<R>, reason: "clear" | "cut" = "clear"): boolean =>
+        this.writeCells(block, () => undefined, reason, "columns");
 
     /** Validate, report and write one cell. */
     private writeCell(
@@ -190,33 +200,44 @@ export class WriteModel<R> {
         }
 
         outcome.reported = true;
-        const accepted = this.model.models.rows.reportEdit(row, () =>
-            this.model.options.onEdit?.({
-                value,
-                previousValue,
-                row,
-                column,
-                columnKey: at.key,
-                rowKey,
-                rowIndex: ref.index,
-                colIndex,
-            }),
-        );
-        // Only an explicit `false` rejects: a callback that returns nothing is the common case.
-        if (accepted === false) {
-            this.model.models.structure.newRowReported(rowKey, column, previousValue);
-            return;
-        }
+        const { rows, structure, changes } = this.model.models;
+        const { onEdit } = this.model.options;
+        // As it is before the write: the row may move, and its key may be what is edited.
+        const edit: CellEditEvent<R> | undefined =
+            onEdit || changes.recording
+                ? {
+                      value,
+                      previousValue,
+                      row,
+                      column,
+                      columnKey: at.key,
+                      rowKey,
+                      rowIndex: ref.index,
+                      colIndex,
+                  }
+                : undefined;
+        const report = changes.recording && edit ? { ...edit } : undefined;
+        const accepted = rows.reportEdit(row, () => edit && onEdit?.(edit));
 
         // The host may have replaced the row object in there. When the new one already holds
         // something else in this cell, that is the host's own version of the edit, and it stands.
         const now = ref.gone ? row : ref.row;
-        if (now === row || Object.is((now as any)[column.key], previousValue)) {
-            (now as any)[column.key] = value;
+        // Only an explicit `false` rejects: a callback that returns nothing is the common case.
+        const written = accepted !== false;
+        if (written) {
+            if (now === row || Object.is((now as any)[column.key], previousValue)) {
+                (now as any)[column.key] = value;
+            }
+            outcome.written = true;
         }
-        outcome.written = true;
 
-        this.model.models.structure.newRowWritten(rowKey);
+        // Asked of the row and not of the answer: a host that returns `false` may have written the
+        // value itself.
+        const held = (now as any)[column.key];
+        const changed = !sameValue(held, previousValue);
+        if (written || changed) structure.newRowWritten(rowKey, [ref]);
+        else structure.newRowReported(rowKey, column, previousValue);
+        if (report && changed) changes.cellEdited(ref, Object.assign(report, { value: held }));
     }
 
     /** Tell the host about a value that will not be written. */

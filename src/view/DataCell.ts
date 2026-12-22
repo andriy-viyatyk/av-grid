@@ -169,6 +169,12 @@ function setCellText(el: HTMLElement, text: string, cleared: boolean): void {
     setText(inner, text);
 }
 
+/** Is the text of this cell cut off? A cell without a text wrapper cuts nothing with an ellipsis. */
+export function isTextCut(cell: HTMLElement): boolean {
+    const inner = cell.querySelector(`.${TEXT_CLASS}`);
+    return inner !== null && inner.scrollWidth > inner.clientWidth;
+}
+
 /**
  * Reset an element's children when the content shape changes under it.
  *

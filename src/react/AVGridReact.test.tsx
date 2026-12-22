@@ -528,6 +528,75 @@ describe("the callback lane", () => {
     });
 });
 
+describe("the options a host reads the grid by", () => {
+    it("passes onDataChange, the source of a column change and the end of a resize", () => {
+        const made = spyOnCreate();
+        const log: string[] = [];
+        const view = (tag: string) => (
+            <AVGridReact<Row>
+                rows={rows}
+                columns={columns}
+                editable
+                onDataChange={(e) => log.push(`${tag} ${e.reason} ${e.source} ${e.edits.length}`)}
+                onColumnsChange={(_columns, source) => log.push(`${tag} columns ${source}`)}
+                onColumnResizeEnd={(key, width) => log.push(`${tag} end ${key} ${width}`)}
+            />
+        );
+        const { rerender } = render(view("first"));
+        const grid = made.at(-1)!;
+        const setOptions = vi.spyOn(grid, "setOptions");
+        rerender(view("second"));
+        expect(setOptions).not.toHaveBeenCalled();
+
+        grid.setCellValue(0, 0, "A");
+        grid.model.events.onColumnResize.send({ columnKey: "name", width: 90 });
+        grid.model.events.onColumnResizeEnd.send({ columnKey: "name" });
+        grid.applyColumnState([{ key: "score", hidden: true }]);
+        expect(log).toEqual([
+            "second edit api 1",
+            "second columns user",
+            "second end name 90",
+            "second columns api",
+        ]);
+    });
+
+    it("records nothing for a host without onDataChange, and takes one that comes later", () => {
+        const made = spyOnCreate();
+        const onDataChange = vi.fn();
+        const { rerender } = render(<AVGridReact<Row> rows={rows} columns={columns} editable />);
+        const grid = made.at(-1)!;
+        const recorded = vi.spyOn(grid.model.models.changes, "cellEdited");
+        grid.setCellValue(0, 0, "A");
+        expect(recorded).not.toHaveBeenCalled();
+
+        rerender(<AVGridReact<Row> rows={rows} columns={columns} editable onDataChange={onDataChange} />);
+        grid.setCellValue(0, 0, "B");
+        expect(onDataChange).toHaveBeenCalledTimes(1);
+    });
+
+    it("sends menuIcons on when they change", () => {
+        const made = spyOnCreate();
+        const { rerender } = render(<AVGridReact<Row> rows={rows} columns={columns} menuIcons={{ "avg-copy": "a" }} />);
+        const grid = made.at(-1)!;
+        expect(grid.model.options.menuIcons).toEqual({ "avg-copy": "a" });
+        rerender(<AVGridReact<Row> rows={rows} columns={columns} />);
+        expect(grid.model.options.menuIcons).toBeUndefined();
+    });
+
+    it("gives back the filter of a column that went away in the same commit", () => {
+        const made = spyOnCreate();
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        const { rerender } = render(
+            <AVGridReact<Row> rows={rows} columns={columns} filters={[{ columnKey: "score", value: [3] }]} />,
+        );
+        const grid = made.at(-1)!;
+        rerender(<AVGridReact<Row> rows={rows} columns={columns.slice(0, 1)} filters={grid.getFilters()} />);
+        rerender(<AVGridReact<Row> rows={rows} columns={columns.slice(0, 1)} filters={grid.getFilters()} />);
+        expect(error).not.toHaveBeenCalled();
+        expect(grid.isFiltered("score")).toBe(true);
+    });
+});
+
 // ===========================================================================================
 // The ref
 // ===========================================================================================

@@ -134,7 +134,7 @@ export class GridInteractions<R> {
         this.root.removeEventListener("copy", this.onCopy);
         this.root.removeEventListener("cut", this.onCut);
         this.root.removeEventListener("paste", this.onPaste);
-        this.endResize();
+        this.stopResize();
         this.endSelect();
         if (this.hoverRaf !== undefined) {
             cancelAnimationFrame(this.hoverRaf);
@@ -154,7 +154,8 @@ export class GridInteractions<R> {
         return { el, row: 0, col: Number(el.getAttribute("data-col")) };
     }
 
-    private dataCellAt(target: EventTarget | null): CellRef | undefined {
+    /** The data cell of this grid that an element is, or is in. */
+    dataCellAt(target: EventTarget | null): CellRef | undefined {
         const el = (target as Element | null)?.closest?.(
             '[data-type="data-cell"]',
         ) as HTMLElement | null;
@@ -267,8 +268,14 @@ export class GridInteractions<R> {
     };
 
     private endResize = (): void => {
-        if (!this.resizeState) return;
-        const { pointerId } = this.resizeState;
+        const columnKey = this.stopResize();
+        if (columnKey !== undefined) this.model.events.onColumnResizeEnd.send({ columnKey });
+    };
+
+    /** Let go of the grip. Returns the key of the column that was being resized. */
+    private stopResize(): string | undefined {
+        if (!this.resizeState) return undefined;
+        const { columnKey, pointerId } = this.resizeState;
         this.resizeState = undefined;
         this.resizing = false;
 
@@ -278,7 +285,8 @@ export class GridInteractions<R> {
         if (this.root.hasPointerCapture?.(pointerId)) {
             this.root.releasePointerCapture(pointerId);
         }
-    };
+        return columnKey;
+    }
 
     // -----------------------------------------------------------------------
     // Focus and range selection
@@ -664,7 +672,7 @@ export class GridInteractions<R> {
         if (this.fromEditableControl(e.target)) return;
         if (!this.model.models.copyPaste.writeToEvent(e)) return;
         e.preventDefault();
-        if (this.model.options.editable) this.model.models.editing.deleteRange();
+        if (this.model.options.editable) this.model.models.editing.deleteRange("cut");
     };
 
     private onPaste = (e: ClipboardEvent): void => {

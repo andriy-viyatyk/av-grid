@@ -4,7 +4,7 @@
  *
  * | Question | Function |
  * |---|---|
- * | **show** — what does it read as? | `formatDisplayValue`, `columnDisplayValue`, `cellText`, `copyText`, `valueLabel` |
+ * | **show** — what does it read as? | `formatDisplayValue`, `columnDisplayValue`, `columnDisplayText`, `cellText`, `copyText`, `valueLabel` |
  * | **parse** — what does this column make of a typed or pasted text? | `parseValue`, `defaultValidate`, `gridBoolean` |
  * | **compare** — which one sorts first? | `compareValues`, `defaultCompare` |
  * | **equal** — are they the same value? | `valueKey`, `sameValue`, `valueTest`; `exactText`, and `packValue` with `unpackValue` to carry one through JSON |
@@ -74,6 +74,21 @@ export function cellText<R>(column: Column<R>, row: R, value: unknown): string {
     }
     if (value === 0 && column.hideZero) return "";
     return formatDisplayValue(value);
+}
+
+/** The text a column shows for a row: what its cells read as, unless `render` draws them. */
+export function columnDisplayText<R>(column: Column<R>, row: R): string {
+    return cellText(column, row, row[column.key as keyof R]);
+}
+
+/**
+ * Does only `render` know what the cells of a column say? A `formatValue` or a `displayFormat` beside
+ * it is the plain text of what it draws.
+ */
+export function readsAsRendered<R>(
+    column: Column<R>,
+): column is Column<R> & Required<Pick<Column<R>, "render">> {
+    return Boolean(column.render && !column.formatValue && !column.displayFormat);
 }
 
 /**

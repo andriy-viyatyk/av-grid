@@ -20,6 +20,7 @@ import type { ResolvedOptions } from "../options";
 import type { CellContext, CellEdit, Column, Filter, SortState } from "../types";
 import { AVGridData } from "./AVGridData";
 import { AVGridEvents } from "./AVGridEvents";
+import { ChangeModel } from "./ChangeModel";
 import { ColumnsModel } from "./ColumnsModel";
 import { CopyPasteModel } from "./CopyPasteModel";
 import { EditingModel } from "./EditingModel";
@@ -46,6 +47,7 @@ export interface AVGridState<R = any> {
 const EMPTY_WORDS: readonly string[] = [];
 
 export class AVGridModels<R> {
+    readonly changes: ChangeModel<R>;
     readonly columns: ColumnsModel<R>;
     readonly sortColumn: SortColumnModel<R>;
     readonly filters: FiltersModel<R>;
@@ -69,6 +71,7 @@ export class AVGridModels<R> {
         // `filters` before `rows` because the first `updateRows()` reads the filter list, and
         // a restore from storage has to have happened by then or the grid's first paint shows
         // rows the user had filtered away.
+        this.changes = new ChangeModel<R>(model);
         this.columns = new ColumnsModel<R>(model);
         this.sortColumn = new SortColumnModel<R>(model);
         this.filters = new FiltersModel<R>(model);

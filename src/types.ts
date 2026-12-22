@@ -88,6 +88,19 @@ export interface CellContext<R = any> {
     highlight: (text: unknown) => string;
 }
 
+/** The cell an element belongs to, from `grid.getCellAt(element)`. */
+export interface CellAt<R = any> extends CellContext<R> {
+    /** The cell's element. It is pooled: read it now, and do not keep it. */
+    element: HTMLElement;
+    /**
+     * What the cell reads as: `columnDisplayText()`, or the text of what `render` drew when the
+     * column has neither `formatValue` nor `displayFormat`.
+     */
+    text: string;
+    /** The text is wider than the cell and is cut off with an ellipsis. */
+    truncated: boolean;
+}
+
 /**
  * Produces a cell's content. Return an HTML string (the common case) or a DOM element (when
  * you need to attach listeners). Returning `null` or `undefined` renders an empty cell.
@@ -1035,6 +1048,68 @@ export interface InvalidEditEvent<R = any> {
     /** Index into the displayed columns, `-1` for a column that is not displayed any more. */
     colIndex: number;
     reason: InvalidEditReason;
+}
+
+// ---------------------------------------------------------------------------
+// The data changed
+// ---------------------------------------------------------------------------
+
+/**
+ * Who made a change: `"user"` with the pointer, a key, the clipboard or a menu, or `"api"`, which is
+ * your own code calling a method such as `grid.addRows()` or `grid.setOptions()`.
+ *
+ * A value typed into an editor is the user's, also when it was your call that closed the editor.
+ */
+export type ChangeSource = "user" | "api";
+
+/** What was done, in `DataChangeEvent`. A paste that also adds rows is a `"paste"`. */
+export type DataChangeReason =
+    | "edit"
+    | "paste"
+    | "cut"
+    | "clear"
+    | "addRows"
+    | "deleteRows"
+    | "addColumns"
+    | "deleteColumns";
+
+/**
+ * The data has changed, handed to `onDataChange` once per action, when it is all done: one paste
+ * is one event, whatever it wrote and added.
+ *
+ * ```js
+ * onDataChange: () => save(grid.getRows())
+ * ```
+ *
+ * The lists are always there, and empty when nothing of the kind happened.
+ */
+export interface DataChangeEvent<R = any> {
+    reason: DataChangeReason;
+    source: ChangeSource;
+    /**
+     * The cells whose value is another one now, in the order they were written. `value` is what the
+     * cell holds. As in `onEdit`, `rowKey` and the indices are those from before the write.
+     */
+    edits: CellEditEvent<R>[];
+    addedRows: R[];
+    deletedRows: R[];
+    addedColumns: Column<R>[];
+    deletedColumns: Column<R>[];
+}
+
+// ---------------------------------------------------------------------------
+// The layout of the columns
+// ---------------------------------------------------------------------------
+
+/**
+ * What a user can change about a column, as plain JSON. Its place in the list is its place in the
+ * grid. See `getColumnState()` and `applyColumnState()`.
+ */
+export interface ColumnState {
+    key: string;
+    /** In pixels or as a percentage. Left out for a column that has no width of its own. */
+    width?: number | Percent;
+    hidden?: boolean;
 }
 
 // ---------------------------------------------------------------------------

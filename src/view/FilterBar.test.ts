@@ -594,3 +594,102 @@ describe("the bar from the keyboard", () => {
         expect(chip("name").title).toMatch(/b, d$/);
     });
 });
+
+describe("the chip of a column that is not in the grid", () => {
+    const range = {
+        name: "range",
+        create: () => ({ element: document.createElement("div"), getValue: () => 1 }),
+        label: () => "Q1",
+        match: () => true,
+    };
+    const orphaned = (extra: Partial<AVGridOptions<any>> = {}) => {
+        const grid = create<any>({
+            rows,
+            columns: [{ key: "name", name: "Name" }, { key: "status", name: "Status" }, { key: "team", name: "Team", filterType: "text" }, { key: "id", name: "Id", filter: range }],
+            filterBar: true,
+            filters: [
+                { columnKey: "status", value: ["open"] },
+                { columnKey: "team", value: "dat" },
+                { columnKey: "id", value: { from: 1 } },
+            ],
+            ...extra,
+        });
+        grid.setColumns([{ key: "name", name: "Name" }]);
+        return grid;
+    };
+    const ticked = () =>
+        Array.from(document.querySelectorAll('.avg-filter-popover .avg-list-item[aria-checked="true"]')).map((e) => e.textContent);
+    const press = (action: string) => click(document.querySelector(`.avg-filter-popover [data-action="${action}"]`)!);
+
+    it("stays, also when the filters are set again", () => {
+        const grid = orphaned();
+        const texts = ["Status: open", "Team: contains dat", "Id: Q1"];
+        expect(chipTexts()).toEqual(texts);
+        grid.setFilters(grid.getFilters());
+        grid.setOptions({ filters: grid.getFilters() });
+        expect(chipTexts()).toEqual(texts);
+        // Its definition went with the column, so nobody can say `Q1` any more when it is drawn again.
+        grid.applyFilter({ columnKey: "name", value: ["Ada"] });
+        expect(chipTexts()).toEqual([...texts.slice(0, 2), "Id: range", "Name: Ada"]);
+    });
+
+    it("can be cleared by the user, one by one and all together", () => {
+        const onFiltersChange = vi.fn();
+        const grid = orphaned({ onFiltersChange });
+        click(chip("status").querySelector('[data-action="remove"]')!);
+        expect(grid.getFilters().map((f) => f.columnKey)).toEqual(["team", "id"]);
+        click(bar().querySelector('[data-action="clear-all"]')!);
+        expect(grid.getFilters()).toEqual([]);
+        expect(onFiltersChange).toHaveBeenCalledTimes(2);
+        expect(chipTexts()).toEqual([]);
+    });
+
+    it("opens the checklist, with what the filter holds", async () => {
+        const grid = orphaned();
+        withLayout(() => click(chipBody("status")));
+        await settle();
+        expect(ticked()).toEqual(["open"]);
+        click(Array.from(document.querySelectorAll(".avg-filter-popover .avg-list-item")).find((e) => e.textContent === "(empty)")!);
+        press("apply");
+        await settle();
+        expect(grid.getFilters()[0].value.map((o: any) => o.value)).toEqual(["open", ""]);
+        expect(popover()).toBeNull();
+
+        withLayout(() => click(chipBody("status")));
+        await settle();
+        press("clear");
+        expect(grid.isFiltered("status")).toBe(false);
+    });
+
+    it("opens the text filter, with its text", async () => {
+        const grid = orphaned();
+        withLayout(() => click(chipBody("team")));
+        await settle();
+        const input = document.querySelector<HTMLInputElement>(".avg-text-filter-input")!;
+        expect(input.value).toBe("dat");
+        input.value = "plat";
+        press("apply");
+        expect(grid.getFilters().find((f) => f.columnKey === "team")?.value).toEqual({ op: "contains", text: "plat" });
+    });
+
+    it("opens nothing for a filter of the column's own kind, and says why", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const grid = orphaned();
+        withLayout(() => click(chipBody("id")));
+        await settle();
+        expect(popover()).toBeNull();
+        expect(warn.mock.calls[0][0]).toContain("not in the grid any more");
+        expect(chip("id").classList.contains("avg-filter-chip-open")).toBe(false);
+        grid.removeFilter("id");
+        await expect(grid.showFilterPopover("id")).resolves.toBeUndefined();
+        expect(warn.mock.calls[1][0]).toContain("no such column");
+    });
+
+    it("lets filterLabel say what it reads", () => {
+        orphaned({ filterLabel: (f, column) => (column ? undefined : `kept ${f.columnKey}`) }).applyFilter({
+            columnKey: "name",
+            value: ["Ada"],
+        });
+        expect(chipTexts()).toContain("Id: kept id");
+    });
+});

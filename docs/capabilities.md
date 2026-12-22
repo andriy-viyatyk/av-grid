@@ -91,6 +91,13 @@ names its cells before the first `onEdit` runs. So a host may replace its rows i
 under an open editor, and the value still lands in the cell the user meant. The editor moves with
 its row, keeping the focus and the caret.
 
+**A host that saves listens to one event.** `onDataChange` comes after a change and once per action,
+with who made it (`"user"` or `"api"`), the cells that hold another value now, and the rows and columns
+that came and went. A paste that grows the grid is one event, and the blank row of ArrowDown is none
+until something is in it. `ChangeModel` owns it; without the callback nothing is recorded, and 300,000
+pasted cells take as long as before. `setCellValueByKey` and `focusCellByKey` name a cell by its keys,
+where the row may be sorted elsewhere or filtered out.
+
 ### The options editor
 
 A column with `options` opens a text box in the cell over a themed, virtualized list rather than a
@@ -136,6 +143,11 @@ now decides `columnsFitted`, which the geometry and the dirty-set check read in 
 option.
 
 ---
+
+**The layout is data.** `getColumnState()` is order, width and visibility as plain JSON, and
+`applyColumnState()` puts it onto the columns there are now: unknown keys are skipped, new columns stay
+beside their neighbor, pinned ones at their edge. `onColumnResizeEnd` fires once at the end of a drag,
+and `onColumnsChange` names the source, so a host saves what the user did and not what it did itself.
 
 ## Pinned columns
 
@@ -393,6 +405,10 @@ flex discards the whitespace *between* items, so a mark that split the text rend
 "Alan Dijkstra" as "AlanDijkstra". Measured against the same row unmarked, width and
 `scrollWidth` are identical — a mark changes appearance, never layout.
 
+**A filter outlives its column.** Taking a filtered column out of the grid leaves the filter and its chip,
+and `setFilters(getFilters())` accepts it back. The chip opens the checklist or the text filter without the
+column, and its ✕ removes it.
+
 ---
 
 ## The context menu
@@ -414,7 +430,8 @@ search box past twenty items.
 contract. That is what a host drawing its own menu matches on: the labels are counted, pluralised
 and translatable, so re-iconing by label was guesswork. The prefix matters twice — host items share
 the array and `id` drives the menu's keyboard navigation, so a collision is a real bug, and
-`item.id?.startsWith("avg-")` tells a host which items are the library's.
+`item.id?.startsWith("avg-")` tells a host which items are the library's. `menuIcons` gives them a
+host's icons by that id, in either menu.
 
 **A grid can say what it holds.** `rowNoun` renames the row in the three row items and on the
 add-row button — `Insert 3 links`, `+ add link` — pluralised by the grid from the singular noun.
@@ -854,7 +871,8 @@ that: a renderer nominates the element whose natural height *is* the row's heigh
 (`p.measure(body)`), and the layer keeps the geometry in step with it.
 
 It is composed **over** the engine, not built into it. `MeasuredRowGrid` owns a `RenderGrid`,
-supplies its `rowHeight` and wraps its `renderCell`; nothing in `render/` knows it exists. So a
+supplies its `rowHeight` and wraps its `renderCell`. The one thing in `render/` that is there for it is
+`Tail.ts`, behind `followTail`. So a
 grid that never constructs one runs the code it ran before — the 100,000-row fixed-height gate is
 measuring the same path, and re-read after this change at **first paint 1.0–1.4 ms, flat-cost ratio
 0.95–1.22×, 60.0 / 60.0 fps and 0 pool misses**, unmoved.
@@ -890,6 +908,12 @@ change at any time, so it is asked for every row that has not been measured.
   than committed, so its height stays at 72. Re-admitted, *the same element*, it is measured again
   and commits **280**, matching its laid-out height. A layer that tied its bookkeeping to
   detachment would have left it at 72 or collapsed it to 0.
+
+- **`followTail: true` keeps the end in view**, for a log or a chat. The view is moved in the recompute
+  that finds the new end, before anything is drawn, so no frame shows the old end or a gap: 0 of 60
+  frames with a row every third one, 0 of 20 after 100 rows at once, 0 of 60 with the last row growing.
+  It ends when the user scrolls away, by a pixel or with the thumb while rows arrive, and goes on at the
+  end.
 
 Two additions to the engine make it possible, and both are additive — absent them, everything
 behaves exactly as before:

@@ -103,7 +103,8 @@ export function showFilterPopover<R>(
 ): Promise<Filter | undefined> {
     const filters = model.models.filters;
     const column = model.models.columns.columnByKey(columnKey);
-    if (!column) {
+    // A filter may outlive its column. Its chip still opens it, with the built-in body of its type.
+    if (!column && !filters.isFiltered(columnKey)) {
         console.warn(
             `av-grid: showFilterPopover("${columnKey}") — no such column. ` +
                 `Available: ${model.options.columns.map((c) => String(c.key)).join(", ")}.`,
@@ -115,15 +116,16 @@ export function showFilterPopover<R>(
     // The column's own definition wins, then `filterType`, then the filter's. One arm is the
     // library's checklist and the other is the host's element; everything after this point is
     // the same for both.
-    const definition = column.filter;
+    const definition = column?.filter;
     const type = definition
         ? definition.name
-        : (column.filterType ?? filter.type ?? "options");
+        : (column?.filterType ?? filter.type ?? "options");
     if (!definition && type !== "options" && type !== "text") {
         console.warn(
             `av-grid: no filter body for filterType "${type}" on column "${columnKey}". ` +
                 `The built-in types are "options" and "text"; a filter type of your own is a ` +
-                `\`filter\` definition on the column.`,
+                `\`filter\` definition on the column` +
+                (column ? `.` : `, which is not in the grid any more.`),
         );
         return Promise.resolve(undefined);
     }
@@ -183,7 +185,7 @@ export function showFilterPopover<R>(
     };
 
     let body: FilterPopoverBody;
-    if (definition) {
+    if (column && definition) {
         try {
             body = new CustomFilterContent<R>({
                 column,
@@ -206,7 +208,7 @@ export function showFilterPopover<R>(
     } else if (type === "text") {
         body = new TextFilterContent({
             filter,
-            ops: column.textFilterOps,
+            ops: column?.textFilterOps,
             onApply: applyAndClose,
         });
     } else {

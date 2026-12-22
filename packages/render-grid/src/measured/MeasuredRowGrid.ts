@@ -77,6 +77,15 @@ export interface MeasuredRowGridOptions
         MeasuredRowHeightOptions {
     /** As `RenderGrid`'s, with `measure` added to the parameters. */
     renderCell: MeasuredRowCellFunc;
+    /**
+     * Keep the end of the list in view while rows are appended and measured: a log, a chat. The list
+     * opens at its end.
+     *
+     * The user scrolls away and the list stays where it is; back at the end, it follows again. A
+     * scroll by code counts the same, so `grid.model.scrollToRow(last, "bottom")` is how a *to the
+     * end* button starts it again. Switched on later, it goes to the end. Default `false`.
+     */
+    followTail?: boolean;
 }
 
 /**
@@ -122,6 +131,7 @@ export class MeasuredRowGrid {
         // After the grid, necessarily. Nothing is lost by being late: the first paint's
         // measurements are held on a 50 ms debounce, which has not elapsed yet.
         this.heights.setGeometry(this.grid.model);
+        this.followTail(options.followTail);
     }
 
     get model(): RenderGridModel {
@@ -186,6 +196,15 @@ export class MeasuredRowGrid {
         this.props = { ...this.props, ...options };
         this.heights.setProps(this.props);
         this.grid.setOptions(this.gridOptions(this.props));
+        this.followTail(this.props.followTail);
+    }
+
+    private followTail(on = false): void {
+        // A last row that is not measured yet may be drawn taller than it is taken to be. Cut off, or
+        // what sticks out could be scrolled to, and the end would be in two places.
+        const area = this.scrollElement.firstElementChild as HTMLElement;
+        area.style.overflowY = on ? "clip" : "";
+        this.grid.model.setFollowTail(on);
     }
 
     /**
@@ -327,7 +346,7 @@ export class MeasuredRowGrid {
     /**
      * Translate this layer's options into the engine's.
      *
-     * The five measured-only fields are dropped — the policy has them — and the three functions
+     * The six measured-only fields are dropped — the policy has them — and the three functions
      * the engine must see are this object's own bound fields, never the consumer's. `height`,
      * `growToHeight` and the rest pass through untouched, so they mean here exactly what they
      * mean on a bare `RenderGrid`.
@@ -340,6 +359,7 @@ export class MeasuredRowGrid {
             maxRowHeight: _maxRowHeight,
             getInitialRowHeight: _getInitialRowHeight,
             preferMinHeightForNewRows: _preferMinHeightForNewRows,
+            followTail: _followTail,
             ...rest
         } = props;
 

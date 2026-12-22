@@ -114,6 +114,7 @@ export {
     defaultCompare,
     formatDisplayValue,
     columnDisplayValue,
+    columnDisplayText,
     defaultValidate,
     gridBoolean,
     falseString,

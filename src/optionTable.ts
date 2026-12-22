@@ -157,7 +157,8 @@ const OPTION_TABLE: OptionTable = {
     externalSort: { resolve: Boolean, apply: refilterRows },
     searchString: { set: (model, next) => model.setSearchString(next.searchString) },
     filters: {
-        resolve: (filters, next) => validateFilters(filters, next.columns),
+        resolve: (filters, next, current) =>
+            validateFilters(filters, next.columns, current?.filters),
         set: (model, next) => model.setFilters(next.filters),
     },
     // Before `sort`, whose arity follows it.
@@ -256,6 +257,7 @@ const OPTION_TABLE: OptionTable = {
     disableColumnReorder: STORED,
     disableContextMenu: STORED,
     onGridContextMenu: STORED,
+    menuIcons: STORED,
 
     // --- callbacks ---------------------------------------------------------
     ...(Object.fromEntries(CALLBACK_OPTION_KEYS.map((key) => [key, STORED])) as Record<

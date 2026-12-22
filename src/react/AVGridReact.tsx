@@ -186,9 +186,8 @@ function useGridLifecycle<R>(
         if (!host) return;
         const current = propsRef.current;
 
-        // A proxy for every pure callback — except the two paint-path hooks when the host does
-        // not supply them. Their mere presence makes the cell renderer build a context object
-        // per cell that it otherwise skips, so an unconditional proxy would tax every grid.
+        // A proxy for every pure callback — except those whose mere presence costs work for every
+        // cell, when the host does not supply them: an unconditional proxy would tax every grid.
         const proxied = new Set<string>();
         for (const key of CALLBACK_OPTION_KEYS) {
             if (PAINT_PATH_KEYS.has(key) && typeof current[key] !== "function") continue;

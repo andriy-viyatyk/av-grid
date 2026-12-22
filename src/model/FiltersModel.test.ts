@@ -715,3 +715,112 @@ describe("FiltersModel", () => {
         });
     });
 });
+
+describe("a filter whose column is not in the grid", () => {
+    const without = (...keys: string[]) => columns.filter((c) => !keys.includes(c.key));
+    const range = { name: "range", create: vi.fn(), label: () => "Q1", match: () => false };
+
+    /** Filtered by status, last name and a definition of the column's own, and then all three go. */
+    function orphaned(extra?: Partial<AVGridOptions<Row>>) {
+        const onFiltersChange = vi.fn();
+        const { model } = makeModel({
+            columns: [...columns.filter((c) => c.key !== "id"), { key: "id", name: "ID", filter: range }],
+            filters: [
+                { columnKey: "status", value: ["open"] },
+                { columnKey: "last", type: "text", value: "l" },
+                { columnKey: "id", value: { from: 1, to: 2 } },
+            ],
+            onFiltersChange,
+            ...extra,
+        });
+        model.setColumns(without("status", "last", "id"));
+        return { model, onFiltersChange };
+    }
+
+    it("stays, and is accepted back as it is", () => {
+        const { model, onFiltersChange } = orphaned();
+        const filters = model.models.filters.getFilters();
+        expect(filters.map((f) => f.columnKey)).toEqual(["status", "last", "id"]);
+        model.setFilters(filters);
+        model.setFilters(JSON.parse(JSON.stringify(filters)));
+        expect(onFiltersChange).not.toHaveBeenCalled();
+        expect(resolveOptions({ filters }, model.options).filters).toEqual(filters);
+        // The rows still have the values, and the filter with a definition of its own keeps them all.
+        expect(model.data.rows.map((r) => r.id)).toEqual([1]);
+    });
+
+    it("can be changed: the filter that is held says what the column would have said", () => {
+        const { model } = orphaned();
+        model.setFilters([
+            { columnKey: "status", value: ["closed"] },
+            { columnKey: "last", value: "hop" },
+            { columnKey: "id", value: { from: 5 } },
+        ]);
+        expect(model.models.filters.getFilters()).toEqual([
+            { columnKey: "status", columnName: "Status", type: "options", displayFormat: undefined, value: [{ value: "closed", label: "closed" }] },
+            { columnKey: "last", columnName: "Last", type: "text", displayFormat: undefined, value: { op: "contains", text: "hop" } },
+            { columnKey: "id", columnName: "ID", type: "range", displayFormat: undefined, value: { from: 5 } },
+        ]);
+        expect(model.data.rows.map((r) => r.id)).toEqual([2]);
+        model.models.filters.applyFilter({ columnKey: "status", value: ["open"] });
+        model.models.filters.applyFilter({ columnKey: "last" });
+        expect(model.models.filters.getFilters().map((f) => f.columnKey)).toEqual(["status", "id"]);
+        expect(model.data.rows.map((r) => r.id)).toEqual([1, 3]);
+    });
+
+    it("is still checked: the wrong value or type throws", () => {
+        const { model } = orphaned();
+        expect(() => model.setFilters([{ columnKey: "status", value: "open" }])).toThrow("must be an array");
+        expect(() => model.setFilters([{ columnKey: "status", type: "range", value: 1 }])).toThrow('"range"');
+        expect(() => model.setFilters([{ columnKey: "last", value: { op: "like", text: "x" } }])).toThrow("op");
+    });
+
+    it("throws for a key nothing is held for: a typo, one that was removed, one that is early", () => {
+        const { model } = orphaned();
+        const filters = model.models.filters.getFilters();
+        expect(() => model.setFilters([...filters, { columnKey: "stauts", value: ["x"] }])).toThrow(
+            'Unknown column "stauts" in `filters[3]`. Available columns: first, due, full.',
+        );
+        model.setFilters(filters.slice(1));
+        expect(() => model.setFilters(filters)).toThrow('Unknown column "status"');
+        expect(() => makeModel({ filters: [{ columnKey: "later", value: ["x"] }] })).toThrow('"later"');
+        // A hidden column is a column, so a filter that is there first needs only that.
+        const early = makeModel({
+            columns: [...columns, { key: "later", hidden: true, formatValue: () => "x" }],
+            filters: [{ columnKey: "later", value: ["x"] }],
+        });
+        expect(early.model.models.filters.getFilters()).toHaveLength(1);
+    });
+
+    it("belongs to the column again when that comes back", () => {
+        const { model } = orphaned();
+        const filters = model.models.filters.getFilters();
+        model.setColumns([...columns.filter((c) => c.key !== "id"), { key: "id", filter: range }]);
+        model.setFilters(filters);
+        expect(model.models.filters.getFilters()).toEqual(filters);
+        expect(model.data.rows).toEqual([]); // `match` runs again
+    });
+
+    it("offers its own values with those the rows have, so that one can be taken out", () => {
+        const { model } = orphaned();
+        const labels = (key: string) =>
+            (model.models.filters.getOptions(key) as DisplayOption[]).map((o) => o.label);
+        model.models.filters.setFilters([{ columnKey: "status", value: ["open", "gone"] }]);
+        expect(labels("status")).toEqual(["gone", "closed", "open"]);
+        model.setRows(rows.map(({ status: _status, ...row }) => row as Row));
+        expect(labels("status")).toEqual(["open", "gone"]);
+    });
+
+    it("is stored, and a grid created without the column drops it with a warning", () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const storage = makeStorage();
+        const persistFilters = { name: "x", storage };
+        const { model } = orphaned({ persistFilters });
+        model.models.filters.removeFilter("last");
+        expect(readStoredFilters({ name: "x", storage })).toHaveLength(2);
+        const { model: next } = makeModel({ columns: without("status", "last"), persistFilters });
+        expect(next.models.filters.getFilters().map((f) => f.columnKey)).toEqual([]);
+        expect(warn).toHaveBeenCalledTimes(2);
+        warn.mockRestore();
+    });
+});

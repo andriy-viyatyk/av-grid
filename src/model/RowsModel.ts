@@ -191,6 +191,15 @@ export class RowsModel<R> {
         return refs;
     };
 
+    /** The row with this key, displayed or not. Every row is asked for its key until it is found. */
+    refByKey = (rowKey: string): RowRef<R> | undefined => {
+        const { getRowKey, rows } = this.model.options;
+        const hasKey = (row: R): boolean => getRowKey(row) === rowKey;
+        const index = this.model.data.rows.findIndex(hasKey);
+        const row = index >= 0 ? this.model.data.rows[index] : rows.find(hasKey);
+        return row === undefined ? undefined : { row, key: rowKey, index, gone: false };
+    };
+
     /** Keep these references right until the returned function is called. */
     track = (refs: readonly RowRef<R>[]): (() => void) => {
         this.rememberSource();

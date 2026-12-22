@@ -279,11 +279,11 @@ export class RenderGrid {
     private barW = 0;
     private barH = 0;
     /**
-     * True while this class is writing a strip's position, so the scroll event that write
+     * Where this class has just put the strips, as they report it, so the scroll event that write
      * causes is not read back as a gesture. The echo arrives with the next frame's scroll
      * steps, ahead of its animation callbacks, so a `requestAnimationFrame` clears it.
      */
-    private writingStrip = false;
+    private writtenStrips?: { x: number; y: number };
     /**
      * The offset the strips were last put on. Compared against the *model's* offset, which is a
      * plain object — asking the DOM instead would force a layout inside every paint.
@@ -673,9 +673,12 @@ export class RenderGrid {
      * wrote. It finds nothing to do, which is the cheapest paint there is.
      */
     private onStripScroll = (): void => {
-        if (this.writingStrip || this.destroyed) return;
+        if (this.destroyed) return;
         const y = this.stripY.scrollTop;
         const x = this.stripX.scrollLeft;
+        // The echo of `writeStrips`. Only where it has put them: a drag that begins in the same frame
+        // is the user's, and has to be able to get away from a view that follows its end.
+        if (this.writtenStrips?.x === x && this.writtenStrips.y === y) return;
         this.container.scrollTop = y;
         this.container.scrollLeft = x;
         // The thumbs are already here — the user put them here. Recording it keeps the paint
@@ -690,11 +693,11 @@ export class RenderGrid {
     private writeStrips(x: number, y: number): void {
         this.syncedX = x;
         this.syncedY = y;
-        this.writingStrip = true;
         this.stripY.scrollTop = y;
         this.stripX.scrollLeft = x;
+        this.writtenStrips = { x: this.stripX.scrollLeft, y: this.stripY.scrollTop };
         requestAnimationFrame(() => {
-            this.writingStrip = false;
+            this.writtenStrips = undefined;
         });
     }
 

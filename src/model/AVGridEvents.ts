@@ -69,6 +69,9 @@ export class AVGridEvents<R> {
         columnKey: string;
         width: number;
     }>();
+    /** The grip was let go, whether or not the column has another width now. */
+    readonly onColumnResizeEnd = new Subscription<{ columnKey: string }>();
+
     readonly onColumnsReorder = new Subscription<{
         sourceKey: string;
         targetKey: string;
@@ -96,6 +99,7 @@ export class AVGridEvents<R> {
             }
         }
         this.onColumnResize.clear();
+        this.onColumnResizeEnd.clear();
         this.onColumnsReorder.clear();
         this.onRowsAdded.clear();
         this.onRowsDeleted.clear();

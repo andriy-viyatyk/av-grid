@@ -31,6 +31,7 @@ import {
     calcScrollOffsetY,
     renderInfoInitialState,
 } from "./renderInfo";
+import { Tail } from "./Tail";
 import type {
     AdjustRenderRangeFunc,
     ElementLength,
@@ -172,6 +173,9 @@ export class RenderGridModel extends Model<RenderGridState> {
     private pendingScroll?:
         | { kind: "row"; row: number; align: RowAlign }
         | { kind: "offset"; top: number; left: number };
+
+    /** There while the end of the content is kept in view. See `setFollowTail`. */
+    private tail?: Tail;
 
     constructor(options: RenderGridOptions) {
         super({ ...defaultRenderGridState });
@@ -559,6 +563,15 @@ export class RenderGridModel extends Model<RenderGridState> {
             return;
         }
 
+        // The content has another end now, and the view is to stay there. The same way: before
+        // anything is drawn. A scroll the host has asked for goes first.
+        const tail = this.pendingScroll ? undefined : this.tail?.moveTo(newInfo, this.offset.y);
+        if (tail !== undefined) {
+            this.offset = { x: this.offset.x, y: tail };
+            this.updateRenderInfo(rerender, undefined, inRender);
+            return;
+        }
+
         this.pendingRerender = undefined;
 
         // `calcRenderInfo` returns the identical object when there is nothing to do.
@@ -624,6 +637,7 @@ export class RenderGridModel extends Model<RenderGridState> {
             y: y - this.offset.y,
         };
         this.offset = { x, y };
+        this.tail?.scrolled(y);
         this.updateRenderInfo(undefined, direction);
         this.options.onScrollChange?.({ scrollTop: y, scrollLeft: x });
     };
@@ -735,6 +749,7 @@ export class RenderGridModel extends Model<RenderGridState> {
         const info = await this.renderInfo.async;
 
         const newOffset = calcScrollOffset(row, col, info, this.offset);
+        this.tail?.aimed(info, newOffset.y);
         if (container) {
             container.scrollLeft = newOffset.x;
             container.scrollTop = newOffset.y;
@@ -776,6 +791,7 @@ export class RenderGridModel extends Model<RenderGridState> {
         this.pendingScroll = undefined;
 
         const newOffset = calcScrollOffsetY(row, info, this.offset, rowAlign);
+        this.tail?.aimed(info, newOffset.y);
         if (container) {
             container.scrollTop = newOffset.y;
         }
@@ -832,7 +848,11 @@ export class RenderGridModel extends Model<RenderGridState> {
      * every time they scrolled away from it.
      */
     flushPendingScroll(): void {
-        if (this._disposed || !this.pendingScroll || !this.measured) return;
+        if (this._disposed) return;
+        if (this.tail && this.measured) {
+            this.tail.settle(this.containerRef.current!, this.renderInfo.current, this.offset.y);
+        }
+        if (!this.pendingScroll || !this.measured) return;
 
         const pending = this.pendingScroll;
         this.pendingScroll = undefined;
@@ -845,6 +865,7 @@ export class RenderGridModel extends Model<RenderGridState> {
 
         if (pending.kind === "offset") {
             const container = this.containerRef.current;
+            this.tail?.aimed(this.renderInfo.current, pending.top);
             if (container) {
                 container.scrollLeft = pending.left;
                 container.scrollTop = pending.top;
@@ -877,7 +898,21 @@ export class RenderGridModel extends Model<RenderGridState> {
             container.scrollLeft = Math.min(maxOffsetX, container.scrollLeft + x);
         }
         if (y !== 0 && container) {
-            container.scrollTop = Math.min(maxOffsetY, container.scrollTop + y);
+            const top = Math.min(maxOffsetY, container.scrollTop + y);
+            this.tail?.aimed(info, top);
+            container.scrollTop = top;
         }
+    }
+
+    /**
+     * Keep the end of the content in view while the content grows, from now on. It goes to the end at
+     * once. The user, or a scroll of the host, leaves the end and comes back to it: see `Tail`.
+     *
+     * For `MeasuredRowGrid`, which is where the option is.
+     */
+    setFollowTail(on: boolean): void {
+        if (this._disposed || on === Boolean(this.tail)) return;
+        this.tail = on ? new Tail(this.containerRef.current?.scrollTop ?? 0) : undefined;
+        if (on) this.updateRenderInfo();
     }
 }

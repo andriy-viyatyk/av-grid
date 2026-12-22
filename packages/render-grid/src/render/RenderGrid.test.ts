@@ -885,6 +885,19 @@ describe("own scrollbars", () => {
         expect(y!.scrollTop).toBe(140);
     });
 
+    it("hears a drag that begins in the frame the thumb was put somewhere", async () => {
+        const { grid } = track(createGrid());
+        const { y } = stripsOf(grid);
+        grid.container.scrollTop = 140;
+        grid.container.dispatchEvent(new Event("scroll"));
+        await nextFrame();
+        await nextFrame(); // the thumb is written here
+
+        y!.scrollTop = 90;
+        y!.dispatchEvent(new Event("scroll"));
+        expect(grid.container.scrollTop).toBe(90);
+    });
+
     it("does not read its own thumb write back as a gesture", async () => {
         const { grid } = track(createGrid());
         const { y } = stripsOf(grid);

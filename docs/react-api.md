@@ -91,6 +91,7 @@ each in React state and echo its callback straight back down:
 | `filters` | `onFiltersChange` | `getFilters()` / `setFilters()` |
 | `selected` (row keys) | `onSelectionChange` | `getSelected()` / `setSelected()` |
 | `focus` (the focused cell and its range) | `onFocusChange` | `getFocus()` / `setFocus()` / `focusCell()` |
+| *(the layout of the columns)* | `onColumnsChange`, `onColumnResizeEnd` | `getColumnState()` / `applyColumnState()` through the `ref` |
 | `searchString` | *(host-owned — the grid never changes it itself)* | `getSearchString()` / `setSearchString()` |
 
 ```tsx
@@ -194,10 +195,15 @@ import { CALLBACK_OPTION_KEYS } from "av-grid";
 ```
 
 It holds every option the grid calls to *report* or to *intercept*: `onSelectionChange`, `onEdit`,
-`onInvalidEdit`, `onAddRows`, `onDeleteRows`, `onAddColumns`, `onDeleteColumns`, `onSortChange`,
-`onFiltersChange`, `filterLabel`, `onColumnResize`, `onColumnsReorder`, `onColumnsChange`, `onVisibleRowsChange`,
+`onInvalidEdit`, `onDataChange`, `onAddRows`, `onDeleteRows`, `onAddColumns`, `onDeleteColumns`, `onSortChange`,
+`onFiltersChange`, `filterLabel`, `onColumnResize`, `onColumnResizeEnd`, `onColumnsReorder`, `onColumnsChange`, `onVisibleRowsChange`,
 `onFocusChange`, `onCellClick`, `onCellDoubleClick`, `onCellContextMenu`, `getContextMenuItems`,
 `onCellClass`, `rowClass`, `footerRowClass`, `columnGroupRender` and `columnGroupClass`.
+
+**Pass `onDataChange`, `onCellClass`, `rowClass` and `footerRowClass` from the first render if you use
+them** (`PAINT_PATH_CALLBACK_KEYS`). Their presence alone costs work for every cell, so the wrapper installs
+a proxy only for those that are there when the grid is created. One that appears later works too, but is
+an ordinary prop then: an inline function sends a `setOptions` per render.
 
 One nuance for the two group hooks: the band rewrites its cells' *content* when the columns
 change, not on every render — so a `columnGroupRender` whose output depends on outside state

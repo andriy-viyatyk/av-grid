@@ -17,7 +17,7 @@
  * passing `persistFilters` at all is the host's consent to write.
  */
 
-import { compareValues, exactText, sameValue, valueKey, valueLabel } from "../cellValue";
+import { compareValues, exactText, sameValue, valueKey, valueLabel, valueTest } from "../cellValue";
 import { filterRows, optionFilterValues, optionValue, searchWords } from "../gridUtils";
 import { validateFilters } from "../validate";
 import type {
@@ -480,17 +480,28 @@ export class FiltersModel<R> {
         const columns = this.model.data.columns;
         const others = this.filters.filter((f) => f.columnKey !== columnKey);
         const host = this.model.options.onGetOptions;
-        return host
-            ? host(columns, others, columnKey, search)
-            : defaultFilterOptions(
-                  this.model.options.rows,
-                  columns,
-                  this.filters,
-                  columnKey,
-                  search,
-                  this.model.options.searchString,
-                  this.model.options.columns,
-              );
+        if (host) return host(columns, others, columnKey, search);
+
+        const found = defaultFilterOptions(
+            this.model.options.rows,
+            columns,
+            this.filters,
+            columnKey,
+            search,
+            this.model.options.searchString,
+            this.model.options.columns,
+        );
+        if (this.model.models.columns.columnByKey(columnKey)) return found;
+
+        // The column is gone, and its values usually with it. What the filter holds is offered all
+        // the same, so that the user can see it and take a value out.
+        const inRows = found.filter((option) => option.value !== undefined);
+        const known = valueTest(inRows.map((option) => option.value));
+        const value = this.filterFor(columnKey)?.value;
+        const held = (Array.isArray(value) ? (value as DisplayOption[]) : []).filter(
+            (option) => !known(optionValue(option)),
+        );
+        return [...held, ...inRows];
     }
 
     setFilters = (filters: readonly Filter[] | undefined): void => {
@@ -556,7 +567,7 @@ export class FiltersModel<R> {
     }
 
     private validate = (filters: readonly Filter[] | undefined): Filter[] =>
-        validateFilters<R>(filters, this.columns);
+        validateFilters<R>(filters, this.columns, this.filters);
 
     /**
      * Same filters? A `setFilters` that changes nothing must not re-run the pipeline — a host

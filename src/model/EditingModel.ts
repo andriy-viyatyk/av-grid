@@ -300,7 +300,12 @@ export class EditingModel<R> {
             });
             return;
         }
-        write.writeCells({ rows: [session.row], columns: [session.column] }, () => value);
+        // The user typed it, whoever closes the editor.
+        this.model.models.changes.action(
+            "edit",
+            () => write.writeCells({ rows: [session.row], columns: [session.column] }, () => value),
+            "user",
+        );
     }
 
     /**
@@ -369,11 +374,22 @@ export class EditingModel<R> {
         return write.writeCells(cell, () => rawValue);
     };
 
-    /** Clear every editable cell in the selection — the Delete key. */
-    deleteRange = (): void => {
+    /**
+     * The same for a cell named by its keys, displayed or not. `false` when no row has that key.
+     */
+    editCellByKey = (rowKey: string, columnKey: string, rawValue: any): boolean => {
+        const { rows, write } = this.model.models;
+        const row = rows.refByKey(rowKey);
+        if (!row) return false;
+        const column = { key: columnKey, index: -1 };
+        return write.writeCells({ rows: [row], columns: [column] }, () => rawValue);
+    };
+
+    /** Clear every editable cell in the selection — the Delete key, and a cut once it has copied. */
+    deleteRange = (reason?: "clear" | "cut"): void => {
         const { write } = this.model.models;
         const cells = write.selectedCells();
-        if (cells) write.clearCells(cells);
+        if (cells) write.clearCells(cells, reason);
     };
 
     /**
@@ -418,6 +434,7 @@ export class EditingModel<R> {
             cells,
             (row, column) =>
                 fromFocusValue ? target : !gridBoolean((row as any)[column.key]),
+            "edit",
             "columns",
         );
     };

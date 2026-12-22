@@ -30,9 +30,13 @@ export class ColumnsModel<R> {
      */
     private _selectColumn?: Column<R>;
 
+    /** What the drag that is going on has made of a column. */
+    private resized?: { columnKey: string; width: number };
+
     constructor(model: AVGridModel<R>) {
         this.model = model;
         this.model.events.onColumnResize.subscribe(this.onColumnResize);
+        this.model.events.onColumnResizeEnd.subscribe(this.onColumnResizeEnd);
         this.model.events.onColumnsReorder.subscribe(this.onColumnsReorder);
     }
 
@@ -89,7 +93,9 @@ export class ColumnsModel<R> {
         this.model.options.columns = columns;
         this.updateColumnsData(columns);
         try {
-            if (changed) this.model.options.onColumnsChange?.(columns);
+            if (changed) {
+                this.model.options.onColumnsChange?.(columns, this.model.models.changes.source);
+            }
         } finally {
             // The column of the open editor may be gone, hidden or read-only by now.
             this.model.models.editing.settle();
@@ -162,7 +168,20 @@ export class ColumnsModel<R> {
                 String(c.key) === columnKey ? { ...c, width } : c,
             ),
         );
+        this.resized = { columnKey, width };
         this.model.options.onColumnResize?.(columnKey, width);
+    };
+
+    /** Not for a press on the grip that moved nothing, and not for a column that is gone by now. */
+    private onColumnResizeEnd = ({ columnKey }: { columnKey: string }): void => {
+        const { resized } = this;
+        this.resized = undefined;
+        if (resized?.columnKey !== columnKey) return;
+        const column = this.columnByKey(columnKey);
+        if (!column) return;
+        // The host may have changed it meanwhile, to a step of its own for example.
+        const width = typeof column.width === "number" ? column.width : resized.width;
+        this.model.options.onColumnResizeEnd?.(columnKey, width);
     };
 
     private onColumnsReorder = ({

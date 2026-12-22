@@ -452,6 +452,53 @@ repaint cost the same, with the focused cell in and out of view.
 them; a range selection has no `aria-selected`; sorting has no key; the funnel is a button without a
 name, because a name would become part of the header's. AVG-B60 waits for A8.
 
+## Task 84 — the API for consumers (code review, step 7)
+
+**From the review of 2026-12-22, roadmap item 7:** A1 to A7 and A9, and AVG-B60. A8 was rejected by the
+owner: a filter or a sort of a column that is not in the grid stays. Each member replaces something that
+real hosts write by hand today: queues that merge `onEdit`, `onAddRows` and `onDeleteRows`, a debounce
+timer per layout, a comparison of array identity, a copy of the display rules, a table of menu icons,
+and a scroll that is repeated for 300 ms.
+
+| Part | What it is now |
+|---|---|
+| `ChangeModel` (new) | What changed and who changed it. Every change of the data is an action in it, and the outermost one is one `onDataChange`. The public methods say that they are the host's |
+| `columnState.ts` (new) | The layout of the columns as JSON, and back onto columns that may be others by now |
+| `Tail.ts` (new, engine) | Keeps the end in view: moves the view in the recompute, and tells the user's scroll from its own |
+| `validateFilters` | Accepts a filter that is held for a column that is gone. `FilterPopover`, `FilterBar` and `getOptions` do without the column |
+| `RenderGrid` (engine) | A drag of the scrollbar in the frame the grid itself put the thumb somewhere is heard |
+
+**New public surface:** the options `onDataChange`, `onColumnResizeEnd` and `menuIcons`; the second argument
+of `onColumnsChange`; the methods `getColumnState`, `applyColumnState`, `setCellValueByKey`,
+`focusCellByKey` and `getCellAt`; `columnDisplayText`; the types `DataChangeEvent`, `DataChangeReason`,
+`ChangeSource`, `ColumnState` and `CellAt`; a third argument of `validateFilters`; and `followTail` on
+`MeasuredRowGrid`, with `RenderGridModel.setFollowTail()` under it.
+
+**Verified:** typecheck, the full suite, the build and its type tests. In headless Edge with real input, at a
+device pixel ratio of 1 and 1.25:
+
+| | |
+|---|---|
+| A resize with the mouse | three `onColumnsChange` from the user, one `onColumnResizeEnd` with the last width; none for a press |
+| A letter typed and Enter; a checkbox; Delete; Ctrl+Delete | one event each |
+| `↓` past the end and back; the same with a letter typed | no event; one, with the edit and the row |
+| `getCellAt` | right for plain, right-aligned, centered, highlighted, rendered and boolean cells, and says which are cut off. A text that is less than half a pixel too wide is not reported |
+| A measured list, frames in which the end was not in view or a gap was | 0 of 60 with a row every third frame, 0 of 20 after 100 rows at once, 0 of 60 with the last row growing, 0 of 60 with two rows every other frame |
+| The wheel by 100, 7, 3 and 1 px, and the thumb, while rows arrive | the view stays where the user went, and follows again from the end |
+| The list resized, narrowed, moved in the page, hidden and shown, emptied and filled | at the end each time |
+| The chip of a removed column | opens its list and removes the filter |
+
+**Measured** at 100,000 rows and three columns, both builds by turns, medians of seven in three rounds:
+
+| | Before | After | After, with `onDataChange` |
+|---|---|---|---|
+| Paste / fill / Delete over 300,000 cells | 85–116 / 45–53 / 36–45 ms | 93–99 / 42–50 / 37–40 ms | 135 / 125 / 107 ms |
+| `addRows` / `deleteRows`, 100,000 | 99–106 / 59–71 ms | 92–113 / 54–63 ms | 210 / 65 ms |
+| A scroll frame's paint | 0.12–0.21 ms | 0.18–0.19 ms | — |
+
+**Noticed, not done here:** `setSort(getSort())` throws when the sorted column is gone, as `setFilters` did;
+the bar does not redraw a chip when the columns change, only when the filters do.
+
 ## Decision log
 
 | Decision | Why | Cost / notes |
@@ -603,3 +650,22 @@ name, because a name would become part of the header's. AVG-B60 waits for A8.
 | 83.10 — a checklist is a listbox with `aria-checked`, against decision 68.7 | It said nothing about its rows, and had no way to say which one is highlighted | The select-all row is a stop for Tab, because Space in the search box is a space |
 | 83.11 — `invalidate(fromRow?)`, and no row key | A key would be asked for every row in every frame. The host knows where it changed its rows | Rows that are not on screen are unmeasured until they are drawn |
 | 83.12 — `getSelected()` stays in the order of selection; its comment was wrong | Display order costs a pass over all rows, and `getSelectedRows()` has it | Documented |
+| 84.1 — `onDataChange` fires for API calls too, with `source: "user" \| "api"` | Every callback of the library does, and a host with one place to save wants both. The host whose own call must not come back asks for the source, which `onColumnsChange` has as well | The public methods say it, once, in `AVGrid.asApi`. Everything else is the user's |
+| 84.2 — what is typed into an editor is the user's, whoever closes the editor | A host commits the open editor before it saves, or closes it by `setRows()` without knowing. The text is what has to be saved | `commitEdit()` reports `"user"` |
+| 84.3 — one action, one event, sent after everything; a call from inside a callback is an action of its own | A paste that grows the grid is one thing to the user and one entry of an undo list. What the host does meanwhile is not a part of it | Its event comes first, because it is over first |
+| 84.4 — `edits` is what the data says after the write, not what the callback answered | A refused cell has its old value. A host that writes itself and returns `false` has a new one, and the grid cannot tell the two answers apart otherwise | A host that writes later, from its own state, is not reported: it knows |
+| 84.5 — rows and columns that the host hands over are not reported | It would be told what it has just said. An echo of the event into `setRows()` ends by itself | `applyColumnState()` changes no data either |
+| 84.6 — the blank row of `↓` is reported with its first value, and not before | `provisional` in the event would leave the filter to every host, and one that skips the row never hears that it became real | When a search hides the row it stays for good, and that is an `"addRows"` |
+| 84.7 — columns that were added and deleted are in the event | A paste that adds one is not described without it, and hosts that write files save on both | Width, order and visibility are not data |
+| 84.8 — nothing is recorded without the callback, so `onDataChange` is in `PAINT_PATH_CALLBACK_KEYS` | An adapter that installs a proxy for every callback would make every grid pay for the lists | The constant's name says less than it holds now. A new one would not be read by adapters that exist |
+| 84.9 — a column state is `key`, `width`, `hidden`, in order | What a user can change. `pinned` and the rest are the host's to declare, and the sort and the filters have their own getters | — |
+| 84.10 — an unknown key is skipped, an unnamed column stays behind its neighbor, a pinned one at its edge | A stored state is older than the columns. At the end of the grid a new column is not found | A state of one column changes that column alone |
+| 84.11 — a state that is no state throws | It comes from a storage, but it is the host that reads it, and half a layout is worse than an error at the place where it is parsed | — |
+| 84.12 — by key: an unknown row is `false`, an unknown column throws | A row comes and goes with the data. A column key is written in the code, and `setSort` and `setFilters` throw for it | `setCellValueByKey` keeps the rules of `setCellValue`, `editable` included |
+| 84.13 — `getCellAt` answers with a `CellContext` and `text`, `truncated`, `element` | The object every cell callback gets. What a rendered column reads as follows the rule that copying has, now one function (`readsAsRendered`) | — |
+| 84.14 — `onColumnResizeEnd` has the arguments of `onColumnResize`, and the width the column has then | The host may have snapped it in between | Not for a press that moved nothing, a column that is gone, or `destroy()` |
+| 84.15 — `menuIcons` is looked up for the grid's own items, submenus included, before `onGridContextMenu` gets them | A host's own items have their icon already. A host that draws the menu needs the icons as much as the grid does | `undefined` takes an icon away |
+| 84.16 — a filter is *held* when the grid has one on that column, whatever its value | Compared by value, a `Date` that went through JSON would be refused, and so would every change | A typo still throws, and so does a filter that arrives before its column: nothing tells the two apart. `hidden: true` makes room for one |
+| 84.17 — the chip of a column that is gone opens the checklist or the text filter; for a definition of the column's own it opens nothing | The held filter says all that the built-in bodies need | The console says why |
+| 84.18 — `followTail` moves the view in the recompute | Scrolled after the paint, the new rows are on screen a frame late, and a list that grows every frame never catches up | A few lines in `RenderGridModel`, one comparison per recompute for every other grid |
+| 84.19 — any scroll away ends it, by a pixel; the end starts it, whoever scrolls there | A threshold pulls back a user who moves slowly. Rows arrive more often than the threshold is crossed | The last row is cut at its estimated height for the 50 ms it is being measured, or there would be two ends |

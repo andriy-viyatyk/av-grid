@@ -26,6 +26,7 @@ import { isTextFilterOp, textFilterOpNeedsText, TEXT_FILTER_OPS } from "./textFi
 import type {
     AnyFilter,
     Column,
+    ColumnState,
     DisplayOption,
     Filter,
     FilterDefinition,
@@ -413,6 +414,15 @@ function anyRowHasKey(rows: readonly any[], key: string, from: number): boolean 
     return false;
 }
 
+/** A key written by hand that no column has: a mistake, and nearly always a typo. */
+export function failUnknownColumn<R>(
+    columnKey: string,
+    columns: readonly Column<R>[],
+    where: string,
+): never {
+    fail(`Unknown column "${columnKey}" in ${where}. ${available(columns.map((c) => String(c.key)))}`);
+}
+
 /** Columns the grid has accepted once stay acceptable — the `exemptKeys` of a grid that is live. */
 export function columnKeys<R>(columns: readonly Column<R>[]): ReadonlySet<string> {
     return new Set(columns.map((c) => String(c.key)));
@@ -743,7 +753,7 @@ function validateOneSort<R>(
         fail(`\`${label}.key\` must be a column key, but was ${describe(key)}.`);
     }
     if (!columns.some((c) => String(c.key) === key)) {
-        fail(`Unknown column "${key}" in \`${label}\`. ${available(columns.map((c) => String(c.key)))}`);
+        failUnknownColumn(key, columns, `\`${label}\``);
     }
     if (direction !== "asc" && direction !== "desc") {
         fail(
@@ -761,10 +771,17 @@ function validateOneSort<R>(
  * Everything downstream (the row filter, the chips, the popover) reads the normalized form, so
  * this runs on every path a filter can enter by: `create()`, `setFilters()`, `applyFilter()`
  * and the restore from storage.
+ *
+ * `held` is the filters the grid has. A filter outlives its column when the host takes that away,
+ * and then it has to be accepted back: `setFilters(getFilters())` changes nothing. So a key that no
+ * column has is right as long as a filter on it is held, whatever value comes with it, and what the
+ * column would have said about it — the type, the name, the format — is what the held filter says.
+ * A key that is neither is a mistake, and throws.
  */
 export function validateFilters<R>(
     filters: unknown,
     columns: readonly Column<R>[],
+    held: readonly Filter[] = [],
 ): Filter[] {
     if (filters === undefined || filters === null) return [];
 
@@ -792,18 +809,19 @@ export function validateFilters<R>(
         }
 
         const column = columns.find((c) => String(c.key) === columnKey);
-        if (!column) {
-            fail(
-                `Unknown column "${columnKey}" in \`filters[${index}]\`. ${available(columns.map((c) => String(c.key)))}`,
-            );
-        }
+        const orphan = column ? undefined : held.find((h) => h.columnKey === columnKey);
+        if (!column && !orphan) failUnknownColumn(columnKey, columns, `\`filters[${index}]\``);
 
         // The column's own definition decides the type, not the filter: a filter is written by
         // hand — `{ columnKey, value }` — and having to name the type as well would be a second
         // place to get it wrong.
-        const definition = column.filter;
-        const type = definition ? definition.name : (f.type ?? column.filterType ?? "options");
-        if (!definition && type !== "options" && type !== "text") {
+        const definition = column?.filter;
+        const type = definition
+            ? definition.name
+            : (f.type ?? column?.filterType ?? orphan?.type ?? "options");
+        // The definition of such a filter went with the column. It is kept as it is.
+        const opaque = type !== "options" && type !== "text" && type === orphan?.type;
+        if (!definition && !opaque && type !== "options" && type !== "text") {
             fail(
                 `\`filters[${index}].type\` is ${JSON.stringify(type)}, but column ` +
                     `"${columnKey}" has no \`filter\` definition of that name — so nothing knows ` +
@@ -822,15 +840,15 @@ export function validateFilters<R>(
         const normalized: AnyFilter = {
             ...f,
             columnKey,
-            columnName: f.columnName ?? column.name ?? columnKey,
+            columnName: f.columnName ?? column?.name ?? orphan?.columnName ?? columnKey,
             type,
-            displayFormat: f.displayFormat ?? column.displayFormat,
+            displayFormat: f.displayFormat ?? (column ?? orphan)?.displayFormat,
             value: f.value,
         };
 
         // A custom filter's value is whatever its own `getValue` returns — an object, a pair of
         // numbers, a regexp. Only the built-in types have a shape to normalize.
-        if (definition) return normalized;
+        if (definition || opaque) return normalized;
 
         if (type === "text") {
             normalized.value = normalizeTextValue(normalized.value, index);
@@ -945,6 +963,37 @@ function normalizeTextValue(value: unknown, index: number): TextFilterValue | un
 
     const text = v.text.trim();
     return text.length ? ({ op, text } as TextFilterValue) : undefined;
+}
+
+/** What `applyColumnState()` is given. It comes from a storage, so it is checked before it is used. */
+export function validateColumnState(state: unknown): readonly ColumnState[] {
+    const where = "grid.applyColumnState(state)";
+    if (!Array.isArray(state)) {
+        fail(
+            `${where}: state must be an array like [{ key: "name", width: 120, hidden: false }], ` +
+                `but was ${describe(state)}. It is what grid.getColumnState() returned.`,
+        );
+    }
+    state.forEach((item: ColumnState | null, index) => {
+        if (!item || typeof item !== "object" || typeof item.key !== "string") {
+            fail(`${where}: state[${index}] must be an object with the \`key\` of a column.`);
+        }
+        const { width, hidden } = item;
+        const isWidth =
+            typeof width === "string"
+                ? /^\d+(\.\d+)?%$/.test(width)
+                : typeof width === "number" && width > 0 && width < Infinity;
+        if (width !== undefined && !isWidth) {
+            fail(
+                `${where}: the width of "${item.key}" must be a number of pixels or a percentage ` +
+                    `like "50%", but was ${JSON.stringify(width)}. Leave it out to keep the width.`,
+            );
+        }
+        if (hidden !== undefined && typeof hidden !== "boolean") {
+            fail(`${where}: \`hidden\` of "${item.key}" must be a boolean, but was ${describe(hidden)}.`);
+        }
+    });
+    return state;
 }
 
 /** `treeColumn` names a data column and carries three functions of the row. */

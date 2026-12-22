@@ -40,6 +40,7 @@ av-grid/
                     rerender-check.ts    ← dirty-set computation (pure, no DOM)
                     RenderGridModel.ts   ← scroll, resize, dirty-set merging
                     RenderGrid.ts        ← the DOM shell: nine regions + rAF paint loop
+                    Tail.ts              ← keeping the end in view while the content grows, for `followTail`
                     CellPool.ts          ← element recycling, optionally keyed by cell kind
                 measured/        ← measured row heights: an opt-in companion over the engine
                     MeasuredRowHeights.ts ← height policy; no DOM, so it unit-tests without a browser
@@ -57,6 +58,7 @@ av-grid/
         types.ts                 ← public type surface (Column, CellFocus, Filter, …)
         cellValue.ts             ← what a value is: show, parse, compare, equal — every other file asks here
         clipboardTable.ts        ← the clipboard as a table of cells, with the values behind a grid's own copy
+        columnState.ts           ← order, width and visibility of the columns as JSON, and back
         gridUtils.ts             ← row filtering, search words, column and sort questions
         column-width.ts          ← content-based width detection
         model/                   ← grid state, ported from AVGrid/model/
@@ -65,6 +67,7 @@ av-grid/
             AVGridEvents.ts      ← the internal event bus
             CopyPasteModel.ts    ← copy/cut/paste, on the native clipboard events
             WriteModel.ts        ← every write into a cell: one batch, its cells named before the first value
+            ChangeModel.ts       ← what changed and who changed it: `onDataChange`, once per action
             ColumnsModel.ts      ← visible columns, resize, reorder
             RowsModel.ts         ← filter → sort pipeline; holding the order during an edit; `RowRef`, a row remembered across changes
             RowCarry.ts          ← which row of a new row set is the row known before

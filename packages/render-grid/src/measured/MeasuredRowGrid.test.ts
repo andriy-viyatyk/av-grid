@@ -375,3 +375,164 @@ describe("invalidate", () => {
         expect(() => grid.invalidate()).not.toThrow();
     });
 });
+
+describe("followTail", () => {
+    /** The height of the viewport, and the default height of a row's content, as `createGrid` has them. */
+    const VIEW = 200;
+    const ROW = 30;
+
+    /** A list with its end in view. The container clamps `scrollTop` to its content, as a browser does. */
+    async function tail(count: number, over: Partial<MeasuredRowGridOptions> = {}) {
+        let rowCount = count;
+        const { grid, setRowContentHeight } = track(
+            createGrid({ rowCount: () => rowCount, rowHeight: ROW, followTail: true, whiteSpaceY: 0, ...over }),
+        );
+        const el = grid.scrollElement;
+        const area = el.firstElementChild as HTMLElement;
+        const max = () => Math.max(0, parseFloat(area.style.height) - VIEW);
+        let top = 0;
+        Object.defineProperty(el, "scrollTop", {
+            configurable: true,
+            get: () => (top = Math.min(top, max())),
+            set: (y: number) => (top = Math.max(0, Math.min(y, max()))),
+        });
+        const scroll = async (y: number) => {
+            el.scrollTop = y;
+            el.dispatchEvent(new Event("scroll"));
+            await nextFrame();
+        };
+        await nextFrame();
+        await settle();
+        await scroll(el.scrollTop);
+        return {
+            grid,
+            el,
+            max,
+            scroll,
+            setRowContentHeight,
+            append: (n: number) => {
+                rowCount += n;
+                grid.model.update({});
+            },
+            clear: () => {
+                rowCount = 0;
+                grid.invalidate();
+            },
+        };
+    }
+
+    it("opens at the end, and not without the option", async () => {
+        const { grid, el, max } = await tail(100);
+        expect(max()).toBe(100 * ROW - VIEW);
+        expect(el.scrollTop).toBe(max());
+        expect(grid.root.querySelector('[data-row="99"]')).not.toBeNull();
+        expect((await tail(100, { followTail: false })).el.scrollTop).toBe(0);
+    });
+
+    it("draws the new rows in the frame that has them, and is at the end in it", async () => {
+        const { grid, el, max, append } = await tail(100);
+        append(50);
+        await nextFrame();
+        expect(grid.root.querySelector('[data-row="149"]')).not.toBeNull();
+        expect(max()).toBe(150 * ROW - VIEW);
+        expect(el.scrollTop).toBe(max());
+    });
+
+    it("stays there while rows get their height", async () => {
+        const { grid, el, max, setRowContentHeight } = await tail(100);
+        const before = max();
+        setRowContentHeight(99, 130);
+        grid.model.update({ rows: [99] });
+        await settle();
+        expect(max()).toBeGreaterThan(before);
+        expect(el.scrollTop).toBe(max());
+    });
+
+    it("leaves the view alone once the user has scrolled away, and follows again from the end", async () => {
+        const { el, max, scroll, append } = await tail(100);
+        await scroll(max() - 5);
+        append(5);
+        await settle();
+        expect(el.scrollTop).toBe(95 * ROW + 5 * ROW - VIEW - 5);
+        await scroll(max());
+        append(5);
+        await settle();
+        expect(el.scrollTop).toBe(max());
+    });
+
+    it("does not take its own position for a scroll of the user, however late the event comes", async () => {
+        const { el, max, append } = await tail(100);
+        append(5);
+        await nextFrame();
+        append(5); // before the event of the scroll above
+        el.dispatchEvent(new Event("scroll"));
+        await nextFrame();
+        append(5);
+        await nextFrame();
+        expect(el.scrollTop).toBe(max());
+    });
+
+    it("lets a scroll win that has had no event yet", async () => {
+        const { el, max, append } = await tail(100);
+        append(5);
+        await Promise.resolve();
+        el.scrollTop = 300; // between the recompute and the paint
+        await nextFrame();
+        expect(el.scrollTop).toBe(300);
+        el.dispatchEvent(new Event("scroll"));
+        append(5);
+        await settle();
+        expect(el.scrollTop).toBe(300);
+        expect(max()).toBeGreaterThan(300);
+    });
+
+    it("lets the host scroll away in the turn that adds rows, and back to the end", async () => {
+        const { grid, el, max, scroll, append } = await tail(100);
+        append(100);
+        grid.model.scrollToRowAfterPaint(150, "top");
+        await settle();
+        await scroll(el.scrollTop);
+        append(5);
+        await settle();
+        expect(el.scrollTop).toBe(150 * ROW);
+
+        await grid.model.scrollToRow(204, "bottom");
+        await scroll(el.scrollTop);
+        append(5);
+        await settle();
+        expect(el.scrollTop).toBe(max());
+    });
+
+    it("follows a list that was emptied while the user was elsewhere in it", async () => {
+        const { el, max, scroll, clear, append } = await tail(100);
+        await scroll(0);
+        clear();
+        await settle();
+        append(3);
+        await settle();
+        expect(el.scrollTop).toBe(0);
+        append(50);
+        await settle();
+        expect(max()).toBeGreaterThan(0);
+        expect(el.scrollTop).toBe(max());
+    });
+
+    it("can be switched off and on", async () => {
+        const { grid, el, max, append } = await tail(100);
+        const at = el.scrollTop;
+        grid.setOptions({ followTail: false });
+        append(5);
+        await settle();
+        expect(el.scrollTop).toBe(at);
+        grid.setOptions({ followTail: true });
+        await settle();
+        expect(el.scrollTop).toBe(max());
+        // Another option does not bring a user back who has left.
+        el.scrollTop = 40;
+        el.dispatchEvent(new Event("scroll"));
+        grid.setOptions({ maxRowHeight: 500 });
+        append(5);
+        await settle();
+        expect(el.scrollTop).toBe(40);
+    });
+});

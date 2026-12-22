@@ -22,6 +22,8 @@
  * onDeleteRows: (e) => confirm(`Delete ${e.rows.length}?`)   // or refuse
  * ```
  *
+ * Every addition and deletion is an action of `ChangeModel`, which reports it once it is done.
+ *
  * Three things every path through here has to get right:
  *
  * 1. **Adding while sorted or filtered freezes the row order.** A blank row inserted into a
@@ -41,6 +43,7 @@ import { isChromeColumn, trailingPinnedRight } from "../gridUtils";
 import type { AddRowsEvent, Column, DeleteRowsEvent } from "../types";
 import { AVGridError, inferRowKeyProperty } from "../validate";
 import type { AVGridModel } from "./AVGridModel";
+import type { RowRef } from "./RowsModel";
 
 export class StructureModel<R> {
     readonly model: AVGridModel<R>;
@@ -83,7 +86,18 @@ export class StructureModel<R> {
      */
     addRows = (rows: R[], index?: number, withFocus = false, provisional = false): R[] => {
         if (!rows.length) return [];
+        return this.model.models.changes.action("addRows", () =>
+            this.insertRows(rows, index, withFocus, provisional),
+        );
+    };
 
+    private insertRows(
+        rows: R[],
+        index: number | undefined,
+        withFocus: boolean,
+        provisional: boolean,
+    ): R[] {
+        const { changes } = this.model.models;
         const displayed = this.model.data.rows;
         const at =
             index === undefined
@@ -104,6 +118,10 @@ export class StructureModel<R> {
         // at the same display index; unfrozen ones are recomputed by `updateRows` below.
         this.model.events.onRowsAdded.send({ rows, insertIndex: at });
         this.model.models.rows.updateRows();
+        // The grid's own blank row is not data yet. `newRowWritten` reports it when it is.
+        if (changes.recording && !provisional) {
+            changes.rowsAdded(this.model.models.rows.refs(at, at + rows.length - 1));
+        }
 
         if (withFocus) {
             this.model.models.focus.focusNewRows(
@@ -117,7 +135,7 @@ export class StructureModel<R> {
         }
 
         return rows;
-    };
+    }
 
     /** Insert `count` blank rows, built by `options.newRow`. */
     addBlankRows = (
@@ -150,7 +168,7 @@ export class StructureModel<R> {
         if (newRowKey !== undefined) {
             const index = this.displayIndexOfKey(newRowKey);
             if (index >= 0 && !this.hostWroteNewRow(displayed[index])) return [];
-            this.newRowWritten(newRowKey);
+            this.keepNewRow(newRowKey);
         }
         this.addingTrailingRow = true;
         try {
@@ -188,8 +206,7 @@ export class StructureModel<R> {
         if (index < 0) {
             // No longer on display — a filter hid it, or the host replaced its rows. The mark
             // would otherwise block the next trailing row for the life of the grid.
-            this.model.data.newRowKey = undefined;
-            this.model.data.change();
+            this.keepNewRow(newRowKey);
             return;
         }
 
@@ -199,7 +216,7 @@ export class StructureModel<R> {
         if (!leaving && rows > 0 && index >= minRow && index < minRow + rows) return;
 
         if (this.hostWroteNewRow(this.model.data.rows[index])) {
-            this.newRowWritten(newRowKey);
+            this.keepNewRow(newRowKey);
             return;
         }
 
@@ -213,13 +230,22 @@ export class StructureModel<R> {
 
     /**
      * A value was written into a row. A blank row that has been typed into is no longer *the*
-     * blank row, so navigating off the end of the grid may offer another.
+     * blank row, so navigating off the end of the grid may offer another. And it is data from now
+     * on, so this is when it counts as added. `row` is that row, if the grid still has it.
      */
-    newRowWritten = (rowKey: string): void => {
+    newRowWritten = (rowKey: string, row: readonly RowRef<R>[]): void => {
         if (this.model.data.newRowKey !== rowKey) return;
         this.model.data.newRowKey = undefined;
         this.model.data.change();
+        const { changes } = this.model.models;
+        changes.action("addRows", () => changes.rowsAdded(row));
     };
+
+    /** The blank row stays without the grid having written into it. */
+    private keepNewRow(rowKey: string): void {
+        const row = this.model.models.rows.refByKey(rowKey);
+        this.newRowWritten(rowKey, row ? [row] : []);
+    }
 
     /**
      * `onEdit` returned `false` for a cell. That is a refusal, or a host that writes the value
@@ -242,7 +268,12 @@ export class StructureModel<R> {
     /** Delete rows by key. Returns whether anything went. */
     deleteRows = (rowKeys: string[], withFocus = false, provisional = false): boolean => {
         if (!rowKeys.length) return false;
+        return this.model.models.changes.action("deleteRows", () =>
+            this.removeRows(rowKeys, withFocus, provisional),
+        );
+    };
 
+    private removeRows(rowKeys: string[], withFocus: boolean, provisional: boolean): boolean {
         const keys = new Set(rowKeys);
         const getRowKey = this.model.options.getRowKey;
 
@@ -266,8 +297,14 @@ export class StructureModel<R> {
         // An open editor on one of these rows is closed by `updateRows` below, which finds that
         // its row is gone. An editor on any other row stays open.
         this.model.options.rows = kept;
-        if (this.model.data.newRowKey && keys.has(this.model.data.newRowKey)) {
-            this.model.data.newRowKey = undefined;
+        const { newRowKey } = this.model.data;
+        if (newRowKey && keys.has(newRowKey)) this.model.data.newRowKey = undefined;
+        // A blank row nobody was told about does not go either.
+        const { changes } = this.model.models;
+        if (changes.recording && !provisional) {
+            changes.rowsDeleted(
+                rows.filter((_, i) => event.rowKeys[i] !== newRowKey),
+            );
         }
         this.model.models.selected.deselect(rowKeys);
         this.model.events.onRowsDeleted.send({ rowKeys });
@@ -280,7 +317,7 @@ export class StructureModel<R> {
         }
 
         return true;
-    };
+    }
 
     /**
      * Insert blank rows *above* the selection, as many as it covers — what ctrl+Insert does.
@@ -318,7 +355,12 @@ export class StructureModel<R> {
     /** Insert columns at an index into `grid.getColumns()`, or append. */
     addColumns = (columns: Column<R>[], index?: number): Column<R>[] => {
         if (!columns.length) return [];
+        return this.model.models.changes.action("addColumns", () =>
+            this.insertColumns(columns, index),
+        );
+    };
 
+    private insertColumns(columns: Column<R>[], index: number | undefined): Column<R>[] {
         const existing = this.model.options.columns;
         this.checkNewKeys(columns, existing);
         // Unpinned columns cannot land inside the trailing `pinned: "right"` run — "append"
@@ -336,10 +378,11 @@ export class StructureModel<R> {
 
         const next = [...existing];
         next.splice(at, 0, ...columns);
+        this.model.models.changes.columnsAdded(columns);
         this.model.models.columns.setColumns(next);
         this.model.update({ all: true });
         return columns;
-    };
+    }
 
     /** Two columns with one key would show, sort and edit the same values. */
     private checkNewKeys(columns: readonly Column<R>[], existing: readonly Column<R>[]): void {
@@ -365,7 +408,12 @@ export class StructureModel<R> {
 
     deleteColumns = (columnKeys: string[]): boolean => {
         if (!columnKeys.length) return false;
+        return this.model.models.changes.action("deleteColumns", () =>
+            this.removeColumns(columnKeys),
+        );
+    };
 
+    private removeColumns(columnKeys: string[]): boolean {
         const keys = new Set(columnKeys);
         const existing = this.model.options.columns;
         const columns = existing.filter((c) => keys.has(String(c.key)));
@@ -380,12 +428,13 @@ export class StructureModel<R> {
             return false;
         }
 
+        this.model.models.changes.columnsDeleted(columns);
         this.model.models.columns.setColumns(
             existing.filter((c) => !keys.has(String(c.key))),
         );
         this.model.update({ all: true });
         return true;
-    };
+    }
 
     /** Delete the columns the cell selection covers — ctrl+shift+Delete. */
     deleteSelectedColumns = (): boolean => {

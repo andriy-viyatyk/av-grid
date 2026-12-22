@@ -130,6 +130,8 @@ function filterValues<R>(
         }
     }
     if (filter.type === "text") return textFilterValues(filter);
+    // Of a column that is gone, with a filter of its own: nobody can read its value any more.
+    if (filter.type !== undefined && filter.type !== "options") return filter.type;
     return optionsFilterValues(filter, maxCharCount);
 }
 
@@ -137,8 +139,10 @@ function filterValues<R>(
 function fullValues<R>(filter: Filter, column?: Column<R>): string {
     // A custom filter has one label and no list behind it, so the tooltip is that label.
     if (column?.filter) return filterValues(filter, MAX_LABEL_CHARS, column);
-    // A text filter's label is never truncated, so the tooltip is the same text.
-    if (filter.type === "text") return textFilterValues(filter);
+    // Only the list of an options filter is ever cut short.
+    if (filter.type !== undefined && filter.type !== "options") {
+        return filterValues(filter, MAX_LABEL_CHARS, column);
+    }
     const values = Array.isArray(filter.value) ? filter.value : [];
     return values.map((o) => optionText(o, filter.displayFormat)).join(", ");
 }

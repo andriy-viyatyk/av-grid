@@ -36,6 +36,7 @@
 
 import { isChromeColumn } from "../gridUtils";
 import type { AVGridModel } from "../model/AVGridModel";
+import type { AVGridOptions } from "../options";
 import type { GridContextMenuEvent, MenuItem } from "../types";
 import { copyIcon, deleteIcon, pasteIcon, plusIcon } from "./icons";
 import { popoverHost } from "./Popover";
@@ -50,6 +51,15 @@ import { Menu } from "./Menu";
  */
 function plural(count: number, noun: string): string {
     return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+/** Give the grid's own items, and those in their submenus, the icons of the host. */
+function setIcons(items: MenuItem[], icons: AVGridOptions["menuIcons"]): void {
+    if (!icons) return;
+    for (const item of items) {
+        if (item.id !== undefined && item.id in icons) item.icon = icons[item.id];
+        if (item.items) setIcons(item.items, icons);
+    }
 }
 
 /**
@@ -109,6 +119,7 @@ export function gridContextMenuItems<R>(
                 onClick: () => structure.deleteColumns([columnKey]),
             },
         );
+        setIcons(items.slice(custom.length), options.menuIcons);
         return items.filter((i) => !i.invisible);
     }
 
@@ -215,6 +226,8 @@ export function gridContextMenuItems<R>(
             onClick: () => structure.deleteSelectedColumns(),
         },
     );
+
+    setIcons(items.slice(custom.length), options.menuIcons);
 
     // Filtered here rather than left to the menu, because these are also what a host's own menu
     // receives — and a host should not have to know what `invisible` means to draw them.
