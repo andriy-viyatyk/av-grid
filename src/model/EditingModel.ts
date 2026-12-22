@@ -54,6 +54,7 @@
  */
 
 import { gridBoolean } from "../cellValue";
+import { isCommandKey, isImeKey, isTabKey } from "../core/keys";
 import type {
     CellEdit,
     CellEditor,
@@ -79,6 +80,10 @@ const NO_EDIT = {
 /** Keys that open an editor on the focused cell rather than doing something else. */
 const OPEN_KEYS = new Set(["Enter", "NumpadEnter", "F2"]);
 
+/** The `code` of a key that types something. For an input method this is all there is to go by. */
+const TYPING_CODE =
+    /^(Key|Digit|Numpad\d|Intl|Minus|Equal|Bracket|Semicolon|Quote|Back(quote|slash)|Comma|Period|Slash)/;
+
 /** One open edit, from `openEdit` to `closeEdit`. The value typed so far is `state.cellEdit`. */
 interface EditSession<R> {
     readonly row: RowRef<R>;
@@ -89,6 +94,8 @@ interface EditSession<R> {
     editor?: MountedCellEditor;
     /** Has the editor been in a cell? The first mount focuses it, a later one gives it back. */
     mounted: boolean;
+    /** The cell the editor goes into once that is in the document. See `mountEditor`. */
+    waitingFor?: HTMLElement;
     /** Set from the moment a paint takes the editor out of its cell until the paint is over. */
     moving: boolean;
     /** Stop following the row, and let the row order go. */
@@ -164,7 +171,8 @@ export class EditingModel<R> {
      *
      * `initial` is the character that started a type-to-edit; passing it replaces the cell's
      * value and puts the caret after it, which is what typing over a selected cell does in
-     * every spreadsheet.
+     * every spreadsheet. An empty one opens an empty editor that has not changed anything yet:
+     * the text is on its way from an input method, and may not come.
      *
      * `openedBy` decides where the caret starts — see `EditOrigin`. It defaults from `initial`,
      * so only the pointer callers have to say anything, and `pointerX` is theirs to supply.
@@ -210,7 +218,7 @@ export class EditingModel<R> {
                 value,
                 openedBy,
                 pointerX,
-                changed: initial !== undefined,
+                changed: Boolean(initial),
             };
         });
 
@@ -456,8 +464,9 @@ export class EditingModel<R> {
             },
             commitAndPass: (e) => {
                 // With no edit open at all the key still goes to the grid: `CellSelect` cancels
-                // first and then passes its Tab on.
+                // first and then passes its Tab on. With another one open the key means nothing.
                 if (this.session === session || !this.isEditing) this.commitAndPass(e);
+                else e.preventDefault();
             },
         };
 
@@ -521,24 +530,50 @@ export class EditingModel<R> {
         // key dispatched without `cancelable` — a synthetic one, and every one in the test suite —
         // leaves `defaultPrevented` false however hard the handler before this called it, and
         // `CellInput`'s Tab would then commit and move twice.
-        if (!this.isEditing || e.defaultPrevented) return;
+        if (!this.isEditing || e.defaultPrevented || isImeKey(e)) return;
         if (e.key === "Escape") {
             e.preventDefault();
             this.cancelEdit();
-        } else if (e.key === "Tab") {
-            e.preventDefault();
+        } else if (isTabKey(e)) {
             this.commitAndPass(e);
         }
+    };
+
+    /**
+     * Put the editor into the cell that shows its row and column. Called by the paint.
+     *
+     * A cell that is new on screen is drawn before it is in the document, where nothing can have the
+     * focus. The editor waits in the grid root then, and `cellAttached` puts it in.
+     */
+    mountEditor(cell: HTMLElement): void {
+        const session = this.session;
+        const element = session?.editor?.element;
+        if (!session || !element) return;
+
+        session.waitingFor = cell.isConnected ? undefined : cell;
+        if (session.waitingFor) {
+            if (element.isConnected) this.parkEditor();
+            return;
+        }
+        this.editorMoving();
+        moveInto(cell, element);
+        this.editorMounted();
+    }
+
+    /** The engine has put a cell into the document. Asked for each one, so nearly always no. */
+    cellAttached = (el: HTMLElement): void => {
+        const cell = this.session?.waitingFor;
+        if (cell && el.contains(cell)) this.mountEditor(cell);
     };
 
     /**
      * The editor is now in the document. Focus it — unless it was only moved to another cell, in
      * which case `editorMoving` gives the focus back.
      *
-     * A microtask rather than a direct call: a cell that just scrolled in is rendered before it
-     * is appended to its region, so focusing here would be focusing a detached element.
+     * A microtask rather than a direct call: this is the middle of a paint, and a focus runs the
+     * handlers of the page.
      */
-    editorMounted(): void {
+    private editorMounted(): void {
         const session = this.session;
         const editor = session?.editor;
         if (!session || !editor || session.mounted) return;
@@ -559,7 +594,7 @@ export class EditingModel<R> {
      *
      * Which of the two it was is known when the paint is done, so the rest is deferred.
      */
-    editorMoving(): void {
+    private editorMoving(): void {
         const session = this.session;
         const element = session?.editor?.element;
         if (!session || !element || !session.mounted || session.moving) return;
@@ -570,8 +605,8 @@ export class EditingModel<R> {
         queueMicrotask(() => {
             session.moving = false;
             const open = this.session === session;
-            // In a cell is enough: a cell that is new on screen is attached by the next paint.
-            const kept = open && element.parentElement !== null;
+            const inCell = element.parentElement !== null && element.parentElement !== this.gridRoot;
+            const kept = open && (inCell || session.waitingFor !== undefined);
             giveFocusBack(kept);
             if (open && !kept) this.closeEdit(true, focused);
         });
@@ -588,9 +623,26 @@ export class EditingModel<R> {
         return parent === el || (parent !== null && parent.parentElement === el);
     }
 
-    /** A cell that holds the editor is being painted as something else. See `editorMoving`. */
+    /**
+     * A cell that holds the editor is being painted as something else. See `editorMoving`.
+     *
+     * The cell the editor goes to may be painted after this one, and until then the editor waits
+     * in the grid root: taken out of the document, it would lose the composition of an input method.
+     */
     releaseCell(): void {
+        if (this.session) this.session.waitingFor = undefined;
+        this.parkEditor();
+    }
+
+    private parkEditor(): void {
         this.editorMoving();
+        const element = this.session?.editor?.element;
+        const root = this.gridRoot;
+        if (element && root && element.parentElement !== root) moveInto(root, element);
+    }
+
+    private get gridRoot(): HTMLElement | null | undefined {
+        return this.model.renderModel?.gridRef.current;
     }
 
     /**
@@ -741,7 +793,7 @@ export class EditingModel<R> {
         // ctrl+Delete deletes rows and ctrl+shift+Delete deletes columns — `StructureModel`
         // owns both. Clearing the cells as well would be a second, invisible edit of rows that
         // are on their way out.
-        if (e.code === "Delete" && !e.ctrlKey) {
+        if (e.code === "Delete" && !isCommandKey(e)) {
             e.preventDefault();
             this.deleteRange();
             return;
@@ -753,17 +805,34 @@ export class EditingModel<R> {
         }
 
         // Type-to-edit. `e.key.length === 1` is the reference's test for a printable key and
-        // holds for every layout, where a `code` allowlist would not.
-        if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
-            if (
-                !this.togglesInsteadOfEditing(column) &&
-                this.model.models.focus.singleCellSelected
-            ) {
-                e.preventDefault();
-                this.openEdit(rowIndex, colIndex, e.key);
-            }
+        // holds for every layout, where a `code` allowlist would not. An input method hides the
+        // key: the editor opens empty and has the focus before the composition starts, so the text
+        // is composed in the cell. Nothing is prevented then, the key is on its way there.
+        const composing = isImeKey(e) && TYPING_CODE.test(e.code);
+        if (!composing && e.key.length !== 1) return;
+        if (isCommandKey(e) || e.altKey) return;
+        if (this.togglesInsteadOfEditing(column) || !this.model.models.focus.singleCellSelected) {
+            return;
         }
+        if (!composing) e.preventDefault();
+        this.openEdit(rowIndex, colIndex, composing ? "" : e.key);
     };
+}
+
+/**
+ * Put an element into another parent without the page noticing, where the browser can.
+ *
+ * Taking an input out of the document takes the focus and the caret from it, and it ends the
+ * composition of an input method: the half-composed word stays, and the finished one is added to
+ * it. `moveBefore` moves without taking out, but only within the document.
+ */
+function moveInto(parent: Element, element: Element): void {
+    const { moveBefore } = parent as { moveBefore?: (node: Node, child: Node | null) => void };
+    if (moveBefore && parent.isConnected && element.isConnected) {
+        moveBefore.call(parent, element, null);
+    } else {
+        parent.appendChild(element);
+    }
 }
 
 /**

@@ -107,6 +107,7 @@ export class GridInteractions<R> {
         this.root.addEventListener("pointermove", this.onPointerMove);
         this.root.addEventListener("pointerleave", this.onPointerLeave);
         this.grid.container.addEventListener("scroll", this.onScrolled, { passive: true });
+        this.grid.container.addEventListener("focus", this.onViewportFocus);
         this.root.addEventListener("dragstart", this.onDragStart);
         this.root.addEventListener("dragover", this.onDragOver);
         this.root.addEventListener("drop", this.onDrop);
@@ -125,6 +126,7 @@ export class GridInteractions<R> {
         this.root.removeEventListener("pointermove", this.onPointerMove);
         this.root.removeEventListener("pointerleave", this.onPointerLeave);
         this.grid.container.removeEventListener("scroll", this.onScrolled);
+        this.grid.container.removeEventListener("focus", this.onViewportFocus);
         this.root.removeEventListener("dragstart", this.onDragStart);
         this.root.removeEventListener("dragover", this.onDragOver);
         this.root.removeEventListener("drop", this.onDrop);
@@ -194,6 +196,15 @@ export class GridInteractions<R> {
         }
         this.root.focus({ preventScroll: true });
     }
+
+    /**
+     * The mouse press that follows gives the focus to the viewport, the nearest element around a
+     * header that can have it. It belongs to the root, which is what a screen reader is told about
+     * and where the menu key looks for the focused cell.
+     */
+    private onViewportFocus = (): void => {
+        this.root.focus({ preventScroll: true });
+    };
 
     // -----------------------------------------------------------------------
     // Column resize
@@ -486,7 +497,12 @@ export class GridInteractions<R> {
         return { row, col };
     }
 
-    /** The scrolling part of the viewport, in client coordinates — sticky bands excluded. */
+    /**
+     * The scrolling part of the viewport, in client coordinates — sticky bands excluded.
+     *
+     * The viewport ends where the grid's scrollbars begin, except when it grows with its content
+     * (`growToHeight`, `growToWidth`): then they lie over its edge.
+     */
     private dataAreaRect(): {
         left: number;
         top: number;
@@ -494,15 +510,17 @@ export class GridInteractions<R> {
         bottom: number;
     } {
         const rect = this.grid.container.getBoundingClientRect();
+        const root = this.root.getBoundingClientRect();
         const { innerSize } = this.grid.model.renderInfo.current;
+        const { scrollBarWidth, scrollBarHeight } = this.grid.model;
         return {
             left: rect.left + innerSize.stickyLeftWidth,
             top: rect.top + innerSize.stickyTopHeight,
-            right: rect.right - innerSize.stickyRightWidth - this.grid.model.scrollBarWidth,
+            right:
+                Math.min(rect.right, root.right - scrollBarWidth) - innerSize.stickyRightWidth,
             bottom:
-                rect.bottom -
-                innerSize.stickyBottomHeight -
-                this.grid.model.scrollBarHeight,
+                Math.min(rect.bottom, root.bottom - scrollBarHeight) -
+                innerSize.stickyBottomHeight,
         };
     }
 

@@ -182,6 +182,7 @@ const OPTION_TABLE: OptionTable = {
         set: (model, next) => model.models.selected.setSelected(next.selected),
     },
     focus: { set: (model, next) => model.models.focus.setFocus(next.focus ?? undefined) },
+    tabWraps: STORED,
 
     // --- editing and structure ---------------------------------------------
     // An editor left open on a grid that is not editable any more would commit on its next blur.

@@ -78,6 +78,16 @@ export function highlightText(
     );
 }
 
+/** Lower case with every character where it was: a few, such as `İ`, become two, and stay as they are. */
+function lowerInPlace(text: string): string {
+    const lower = text.toLowerCase();
+    if (lower.length === text.length) return lower;
+    return Array.from(text, (char) => {
+        const one = char.toLowerCase();
+        return one.length === char.length ? one : char;
+    }).join("");
+}
+
 function wrap(text: string, start: number, end: number): string {
     return OPEN + escapeText(text.slice(start, end)) + CLOSE;
 }
@@ -101,7 +111,7 @@ export function highlightMarkup(
 ): string | null {
     if (!text) return null;
 
-    const lower = text.toLowerCase();
+    const lower = lowerInPlace(text);
     let ranges: number[][] | null = null;
 
     for (const word of words) {

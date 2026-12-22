@@ -321,6 +321,17 @@ describe("attach and sizing", () => {
         expect(onResize).toHaveBeenCalledWith({ width: 500, height: 200 });
     });
 
+    it("reports nothing after it was disposed", async () => {
+        const onResize = vi.fn();
+        const onInnerSizeChange = vi.fn();
+        const model = new RenderGridModel(makeOptions({ onResize, onInnerSizeChange }));
+        model.attach({ grid: el(500, 200), container: el(500, 200) });
+        model.dispose();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(onResize).not.toHaveBeenCalled();
+        expect(onInnerSizeChange).not.toHaveBeenCalled();
+    });
+
     it("reports inner-size changes through onInnerSizeChange", async () => {
         const onInnerSizeChange = vi.fn();
         const model = new RenderGridModel(makeOptions({ onInnerSizeChange }));

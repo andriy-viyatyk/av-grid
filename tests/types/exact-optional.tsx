@@ -11,7 +11,7 @@ type Row = { id: string };
 // Kept explicit so adding an optional AVGridOptions field breaks this fixture until covered.
 const options: AllUndefined<AVGridOptions<Row>> = {
     columns: undefined, getRowKey: undefined, selectColumn: undefined, selected: undefined,
-    focus: undefined, onSelectionChange: undefined, editable: undefined, onEdit: undefined,
+    focus: undefined, tabWraps: undefined, onSelectionChange: undefined, editable: undefined, onEdit: undefined,
     onInvalidEdit: undefined, canAddRows: undefined, canDeleteRows: undefined,
     canAddColumns: undefined, canDeleteColumns: undefined, newRow: undefined, newColumn: undefined,
     addRowLabel: undefined, rowNoun: undefined, onAddRows: undefined, onDeleteRows: undefined,

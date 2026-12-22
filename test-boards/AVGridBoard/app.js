@@ -2988,6 +2988,28 @@ async function measureKeyboard() {
     document.body.click();
     await settle(2);
 
+    // Shift+Tab leaves from the first cell. What the browser does with a key that was not
+    // prevented is its own; a synthetic one moves no focus.
+    const shiftTab = (row, col) => {
+        grid.focusCell(row, col);
+        const e = new KeyboardEvent("keydown", {
+            key: "Tab",
+            shiftKey: true,
+            bubbles: true,
+            cancelable: true,
+        });
+        root.dispatchEvent(e);
+        return e.defaultPrevented ? "moved" : "left";
+    };
+    checks.tabLeaves = shiftTab(0, grid.model.data.firstDataColumnIndex) === "left";
+    checks.tabMoves = shiftTab(5, 2) === "moved";
+    await settle(2);
+    checks.focusedCellNamed = Boolean(
+        document
+            .getElementById(root.getAttribute("aria-activedescendant") ?? "")
+            ?.classList.contains("avg-focused"),
+    );
+
     // The ARIA wiring.
     checks.roleGrid = root.getAttribute("role") === "grid";
     checks.ariaCounts =

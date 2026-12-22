@@ -30,6 +30,8 @@ import { createButton } from "./Button";
 export const OPTIONS_FILTER_MIN_WIDTH = 260;
 
 const EMPTY_LABEL = "(empty)";
+const NO_VALUES = "no values";
+const LOADING = "loading…";
 
 export interface OptionsFilterContentOptions<R> {
     model: AVGridModel<R>;
@@ -96,7 +98,7 @@ export class OptionsFilterContent<R> {
 
         this.list = new VirtualList({
             className: "avg-filter-list",
-            emptyLabel: "no values",
+            emptyLabel: NO_VALUES,
             searchPlaceholder: "search values…",
             // The host owns the narrowing only when it asked to: `onGetOptions` is re-called
             // with the search text either way, but a host that ignores the argument must still
@@ -131,6 +133,8 @@ export class OptionsFilterContent<R> {
     }
 
     destroy(): void {
+        // An answer that is still on its way has nothing to fill any more.
+        this.request++;
         this.element.removeEventListener("click", this.onClick);
         this.list.element.removeEventListener("input", this.onSearchInput);
         this.list.destroy();
@@ -143,28 +147,39 @@ export class OptionsFilterContent<R> {
 
     private load(search: string | undefined): void {
         const token = ++this.request;
-        const result = this.options.model.models.filters.getOptions(
-            this.options.filter.columnKey,
-            search,
-        );
+        const show = (options: unknown): void => {
+            if (token !== this.request) return;
+            this.list.setEmptyLabel(NO_VALUES);
+            if (!Array.isArray(options)) {
+                console.warn("av-grid: onGetOptions returned no array of options:", options);
+            }
+            this.setOptions(Array.isArray(options) ? options : []);
+        };
+        const fail = (e: unknown): void => {
+            if (token !== this.request) return;
+            console.warn("av-grid: onGetOptions failed:", e);
+            show([]);
+        };
 
-        if (Array.isArray(result)) {
-            this.setOptions(result);
+        // Host code, in all of it: it may throw at once, reject later, or return nothing.
+        let result: unknown;
+        try {
+            result = this.options.model.models.filters.getOptions(
+                this.options.filter.columnKey,
+                search,
+            );
+        } catch (e) {
+            fail(e);
             return;
         }
-        // Only a genuinely async provider gets a loading row — showing one for the synchronous
-        // default would flash it on every keystroke.
-        this.list.setItems([]);
-        void Promise.resolve(result).then(
-            (options) => {
-                if (token === this.request) this.setOptions(options);
-            },
-            (e) => {
-                if (token !== this.request) return;
-                console.warn("av-grid: onGetOptions failed:", e);
-                this.setOptions([]);
-            },
-        );
+        if (typeof (result as PromiseLike<unknown> | undefined)?.then !== "function") {
+            show(result);
+            return;
+        }
+        // The options of the last answer stay meanwhile: the list has narrowed them to the search,
+        // and emptying it would blink on every key.
+        this.list.setEmptyLabel(LOADING);
+        void Promise.resolve(result).then(show, fail);
     }
 
     private setOptions(options: readonly DisplayOption[]): void {

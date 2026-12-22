@@ -129,3 +129,11 @@ describe("the layout wrapper", () => {
         expect(highlightText("Alan Dijkstra", "zz")).toBe("Alan Dijkstra");
     });
 });
+
+describe("a character that grows in lower case", () => {
+    it("does not move the marks behind it", () => {
+        expect(highlightText("İstanbul Bridge", "bridge")).toBe(
+            wrapped(`İstanbul ${MARK}Bridge</span>`),
+        );
+    });
+});

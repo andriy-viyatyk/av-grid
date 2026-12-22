@@ -36,8 +36,9 @@
  *    `getSelectedRows().length`.
  */
 
+import { isCommandKey } from "../core/keys";
 import { isChromeColumn, trailingPinnedRight } from "../gridUtils";
-import type { Column } from "../types";
+import type { AddRowsEvent, Column, DeleteRowsEvent } from "../types";
 import { AVGridError, inferRowKeyProperty } from "../validate";
 import type { AVGridModel } from "./AVGridModel";
 
@@ -80,7 +81,7 @@ export class StructureModel<R> {
      *
      * Returns the rows that were inserted — empty when `onAddRows` refused them.
      */
-    addRows = (rows: R[], index?: number, withFocus = false): R[] => {
+    addRows = (rows: R[], index?: number, withFocus = false, provisional = false): R[] => {
         if (!rows.length) return [];
 
         const displayed = this.model.data.rows;
@@ -89,7 +90,9 @@ export class StructureModel<R> {
                 ? displayed.length
                 : Math.max(0, Math.min(index, displayed.length));
 
-        if (this.model.options.onAddRows?.({ rows, index: at }) === false) return [];
+        const event: AddRowsEvent<R> = { rows, index: at };
+        if (provisional) event.provisional = true;
+        if (this.model.options.onAddRows?.(event) === false) return [];
 
         this.model.models.rows.freezeRows();
 
@@ -117,7 +120,12 @@ export class StructureModel<R> {
     };
 
     /** Insert `count` blank rows, built by `options.newRow`. */
-    addBlankRows = (count = 1, index?: number, withFocus = true): R[] => {
+    addBlankRows = (
+        count = 1,
+        index?: number,
+        withFocus = true,
+        provisional = false,
+    ): R[] => {
         if (count < 1) return [];
         const displayed = this.model.data.rows;
         const at = index === undefined ? displayed.length : index;
@@ -125,23 +133,30 @@ export class StructureModel<R> {
         const rows = newRow
             ? Array.from({ length: count }, (_, i) => newRow(at + i))
             : this.blankRows(count);
-        return this.addRows(rows, index, withFocus);
+        return this.addRows(rows, index, withFocus, provisional);
     };
 
     /**
      * One blank row at the end, as a side effect of navigating off it — ArrowDown or Tab past
-     * the last cell.
+     * the last cell. `provisional` in the events, until something is entered into it.
      *
      * Marked as *the* new row, and no second one is offered until it has been edited. Without
      * that, holding ArrowDown at the bottom of the grid manufactures a hundred empty rows,
      * which is the reference's guard and worth keeping.
      */
     addTrailingRow = (): R[] => {
-        if (!this.canAddRows || this.model.data.newRowKey) return [];
+        if (!this.canAddRows) return [];
+        const { newRowKey, rows: displayed } = this.model.data;
+        if (newRowKey !== undefined) {
+            const index = this.displayIndexOfKey(newRowKey);
+            if (index >= 0 && !this.hostWroteNewRow(displayed[index])) return [];
+            this.newRowWritten(newRowKey);
+        }
         this.addingTrailingRow = true;
         try {
-            const rows = this.addBlankRows(1, undefined, false);
+            const rows = this.addBlankRows(1, undefined, false, true);
             if (rows.length) {
+                this.newRowReports = [];
                 this.model.data.newRowKey = this.model.options.getRowKey(rows[0]);
                 this.model.data.change();
             }
@@ -162,8 +177,10 @@ export class StructureModel<R> {
      * `newRowKey` is the temporary mark: `addTrailingRow` sets it, `newRowWritten` clears it on the
      * first write, so a row still carrying it has never been edited by the grid. A host that owns
      * its writes may have written into it all the same — see `newRowReported`.
+     *
+     * `leaving` says that the focus goes out of the grid, so the row goes although it is selected.
      */
-    dropUntouchedTrailingRow = (): void => {
+    dropUntouchedTrailingRow = (leaving = false): void => {
         const newRowKey = this.model.data.newRowKey;
         if (newRowKey === undefined || this.addingTrailingRow) return;
 
@@ -179,7 +196,7 @@ export class StructureModel<R> {
         // The selection, not just the focused cell: a range dragged up off the new row still has
         // it selected, and deleting a row out from under a live selection is not the deal.
         const { rows, minRow } = this.model.models.focus.selectedCount;
-        if (rows > 0 && index >= minRow && index < minRow + rows) return;
+        if (!leaving && rows > 0 && index >= minRow && index < minRow + rows) return;
 
         if (this.hostWroteNewRow(this.model.data.rows[index])) {
             this.newRowWritten(newRowKey);
@@ -191,7 +208,7 @@ export class StructureModel<R> {
         // do. The reference clears it first for the same reason.
         this.model.data.newRowKey = undefined;
         this.model.data.change();
-        this.deleteRows([newRowKey]);
+        this.deleteRows([newRowKey], false, true);
     };
 
     /**
@@ -216,16 +233,14 @@ export class StructureModel<R> {
 
     private hostWroteNewRow(row: R): boolean {
         const { newRowKey } = this.model.data;
-        const reports = this.newRowReports;
-        this.newRowReports = [];
-        return reports.some(
+        return this.newRowReports.some(
             (r) =>
                 r.rowKey === newRowKey && !Object.is((row as any)[r.key], r.previousValue),
         );
     }
 
     /** Delete rows by key. Returns whether anything went. */
-    deleteRows = (rowKeys: string[], withFocus = false): boolean => {
+    deleteRows = (rowKeys: string[], withFocus = false, provisional = false): boolean => {
         if (!rowKeys.length) return false;
 
         const keys = new Set(rowKeys);
@@ -241,14 +256,9 @@ export class StructureModel<R> {
         }
         if (!rows.length) return false;
 
-        if (
-            this.model.options.onDeleteRows?.({
-                rows,
-                rowKeys: rows.map(getRowKey),
-            }) === false
-        ) {
-            return false;
-        }
+        const event: DeleteRowsEvent<R> = { rows, rowKeys: rows.map(getRowKey) };
+        if (provisional) event.provisional = true;
+        if (this.model.options.onDeleteRows?.(event) === false) return false;
 
         // Read before the rows go, so the focus can land where the deleted block was.
         const { minRow, minCol } = this.model.models.focus.selectedCount;
@@ -415,7 +425,7 @@ export class StructureModel<R> {
      * continuation of.
      */
     private onContentKeyDown = (e: KeyboardEvent): void => {
-        if (!e.ctrlKey) return;
+        if (!isCommandKey(e)) return;
 
         // NumLock makes Numpad0 and NumpadDecimal type digits. The reference checked this and
         // it matters: without it, ctrl+0 in a numeric keypad layout inserts a row.

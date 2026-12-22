@@ -28,6 +28,7 @@
  * stay selected and still need repainting because the border moved off it.
  */
 
+import { isCommandKey, isTabKey } from "../core/keys";
 import { isChromeColumn } from "../gridUtils";
 import type { RenderCell, RerenderInfo } from "av-render-grid";
 import type { CellFocus, Column } from "../types";
@@ -235,11 +236,18 @@ const NAVIGATION_KEYS = new Set([
 /** A focus that is on a cell: its selection is there, and its indices and keys agree. */
 type PlacedFocus<R> = CellFocus<R> & { selection: Selection<R> };
 
+/** Tells the cell ids of several grids on one page apart. */
+let gridSeq = 0;
+
 export class FocusModel<R> {
     readonly model: AVGridModel<R>;
 
     private _focus?: CellFocus<R>;
     private ranges: Ranges = NO_RANGES;
+
+    private readonly cellIdPrefix = `avg-cell-${++gridSeq}`;
+    /** The element that shows the focused cell and has an id for it. See `nameActiveCell`. */
+    private activeCell?: HTMLElement;
 
     constructor(model: AVGridModel<R>) {
         this.model = model;
@@ -354,6 +362,35 @@ export class FocusModel<R> {
         if (mask & SELECTION_RIGHT) out += " avg-in-selection-right";
         if (mask & FOCUSED) out += " avg-focused";
         return out;
+    };
+
+    /**
+     * Point a screen reader at the focused cell. The browser's focus is on the grid root the whole
+     * time, so `aria-activedescendant` on the root says which cell it means, by id.
+     *
+     * Called by the paint for every cell it draws. Only the focused cell has an id: for all others
+     * this is two comparisons, and the element that had one before gives it back.
+     */
+    nameActiveCell = (el: HTMLElement, rowIndex: number, colIndex: number): void => {
+        const r = this.ranges;
+        if (rowIndex !== r.focusRow || colIndex !== r.focusCol) {
+            if (el === this.activeCell) this.releaseActiveCell(el);
+            return;
+        }
+        const id = `${this.cellIdPrefix}-${rowIndex}-${colIndex}`;
+        if (el === this.activeCell && el.id === id) return;
+        if (this.activeCell) this.releaseActiveCell(this.activeCell);
+        this.activeCell = el;
+        el.id = id;
+        this.model.renderModel?.gridRef.current?.setAttribute("aria-activedescendant", id);
+    };
+
+    /** The element does not show the focused cell any more: scrolled out of view, or repainted. */
+    releaseActiveCell = (el: HTMLElement): void => {
+        if (el !== this.activeCell) return;
+        this.activeCell = undefined;
+        el.removeAttribute("id");
+        this.model.renderModel?.gridRef.current?.removeAttribute("aria-activedescendant");
     };
 
     // -----------------------------------------------------------------------
@@ -805,8 +842,9 @@ export class FocusModel<R> {
 
     private onContentKeyDown = (e: KeyboardEvent): void => {
         const { rows, columns } = this.model.data;
+        const command = isCommandKey(e);
 
-        if (e.ctrlKey && e.code === "KeyA" && rows.length && columns.length) {
+        if (command && e.code === "KeyA" && rows.length && columns.length) {
             e.preventDefault();
             e.stopPropagation();
             // From the first data column: chrome is not focusable, and a selection that started
@@ -821,6 +859,7 @@ export class FocusModel<R> {
         }
 
         if (!NAVIGATION_KEYS.has(e.key)) return;
+        if (e.key === "Tab" && !isTabKey(e)) return;
         if (!rows.length || !columns.length) return;
 
         // On the focused tree cell, with the gesture on: `→` expands a collapsed folder and `←`
@@ -828,7 +867,7 @@ export class FocusModel<R> {
         // `onTreeToggle` — falls through and the key moves the focus as on any cell.
         if (
             (e.key === "ArrowLeft" || e.key === "ArrowRight") &&
-            !e.ctrlKey &&
+            !command &&
             !e.shiftKey &&
             !e.altKey &&
             this.model.options.treeColumn
@@ -846,9 +885,6 @@ export class FocusModel<R> {
             }
         }
 
-        e.preventDefault();
-        e.stopPropagation();
-
         let rowIndex = this.ranges.focusRow;
         let columnIndex = this.ranges.focusCol;
 
@@ -860,14 +896,6 @@ export class FocusModel<R> {
             columns.length - 1,
             this.model.data.firstDataColumnIndex,
         );
-
-        // Nothing focused yet — the first navigation key lands on the first data cell. The
-        // reference did nothing at all here, which makes a freshly tabbed-into grid feel
-        // broken.
-        if (rowIndex < 0 || columnIndex < 0) {
-            this.updateFocus(0, firstColumn, "click", { withScroll: true });
-            return;
-        }
 
         // One viewport, in rows. Falls back to 1 so the keys still work before first layout.
         const page = this.model.renderModel?.visibleRowCount || 1;
@@ -887,15 +915,44 @@ export class FocusModel<R> {
             return true;
         };
 
+        if (e.key === "Tab") {
+            // Tabbing off the last cell goes onto a new row, which is how a row gets filled in
+            // without touching the mouse.
+            if (!e.shiftKey && rowIndex === lastRow && columnIndex === lastColumn) growRow();
+
+            // Where there is no next cell, Tab leaves the grid, as from any other control: a grid
+            // that keeps every Tab is a trap for whoever has no pointer. The browser moves the
+            // focus, so the key is not prevented. A grid nothing is focused in is entered by Tab
+            // and passed by Shift+Tab.
+            const noNextCell = e.shiftKey
+                ? rowIndex < 0 || (rowIndex === 0 && columnIndex <= firstColumn)
+                : rowIndex === lastRow && columnIndex === lastColumn;
+            if (noNextCell && !this.model.options.tabWraps) {
+                this.model.models.structure.dropUntouchedTrailingRow(true);
+                return;
+            }
+        }
+
+        e.preventDefault();
+        e.stopPropagation();
+
+        // Nothing focused yet — the first navigation key lands on the first data cell. The
+        // reference did nothing at all here, which makes a freshly tabbed-into grid feel
+        // broken.
+        if (rowIndex < 0 || columnIndex < 0) {
+            this.updateFocus(0, firstColumn, "click", { withScroll: true });
+            return;
+        }
+
         switch (e.key) {
             case "ArrowDown":
-                if (rowIndex === lastRow && !e.ctrlKey && !e.shiftKey) growRow();
-                rowIndex = e.ctrlKey
+                if (rowIndex === lastRow && !command && !e.shiftKey) growRow();
+                rowIndex = command
                     ? Math.min(lastRow, rowIndex + page)
                     : Math.min(lastRow, rowIndex + 1);
                 break;
             case "ArrowUp":
-                rowIndex = e.ctrlKey
+                rowIndex = command
                     ? Math.max(0, rowIndex - page)
                     : Math.max(0, rowIndex - 1);
                 break;
@@ -907,28 +964,28 @@ export class FocusModel<R> {
                 break;
             case "End":
                 rowIndex = lastRow;
-                if (e.ctrlKey) columnIndex = lastColumn;
+                if (command) columnIndex = lastColumn;
                 break;
             case "Home":
                 rowIndex = 0;
-                if (e.ctrlKey) columnIndex = firstColumn;
+                if (command) columnIndex = firstColumn;
                 break;
             case "ArrowLeft":
-                columnIndex = e.ctrlKey
+                columnIndex = command
                     ? firstColumn
                     : Math.max(firstColumn, columnIndex - 1);
                 break;
             case "ArrowRight":
                 // ctrl+→ on the last column adds one, rather than doing nothing twice.
                 if (
-                    e.ctrlKey &&
+                    command &&
                     columnIndex === lastColumn &&
                     this.model.models.structure.canAddColumns &&
                     this.model.models.structure.addBlankColumns(1).length
                 ) {
                     lastColumn = this.model.data.columns.length - 1;
                 }
-                columnIndex = e.ctrlKey
+                columnIndex = command
                     ? lastColumn
                     : Math.min(lastColumn, columnIndex + 1);
                 break;
@@ -943,9 +1000,6 @@ export class FocusModel<R> {
                 } else {
                     columnIndex =
                         columnIndex < lastColumn ? columnIndex + 1 : firstColumn;
-                    // Tabbing off the last cell of the last row wraps onto a new one, which is
-                    // how a row gets filled in without touching the mouse.
-                    if (columnIndex === firstColumn && rowIndex === lastRow) growRow();
                     if (columnIndex === firstColumn && rowIndex < lastRow) rowIndex++;
                 }
                 break;

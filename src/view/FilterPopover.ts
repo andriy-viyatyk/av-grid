@@ -55,18 +55,38 @@ export interface ShowFilterPopoverOptions {
     onResize?: (size: PopoverSize) => void;
 }
 
-/** The funnel in the header of `columnKey`, if that column is currently rendered. */
-function funnelFor<R>(model: AVGridModel<R>, columnKey: string): Element | undefined {
+const FUNNEL = '[data-type="filter-button"]';
+
+/** The header cell of `columnKey`, if that column is currently rendered. */
+function headerFor<R>(model: AVGridModel<R>, columnKey: string): Element | undefined {
     const root = model.renderModel?.gridRef.current;
     // Scanned rather than selected: a column key is host-supplied and can hold anything a
     // JavaScript property can, which is not the same set an attribute selector can express.
     const cells = root?.querySelectorAll('[data-type="header-cell"]');
-    if (!cells) return undefined;
-    for (const cell of Array.from(cells)) {
-        if (cell.getAttribute("data-column-key") !== columnKey) continue;
-        return cell.querySelector('[data-type="filter-button"]') ?? cell;
+    return Array.from(cells ?? []).find((c) => c.getAttribute("data-column-key") === columnKey);
+}
+
+/** Its funnel, or the cell itself. */
+function funnelFor<R>(model: AVGridModel<R>, columnKey: string): Element | undefined {
+    const header = headerFor(model, columnKey);
+    return header?.querySelector(FUNNEL) ?? header;
+}
+
+/**
+ * Header cells are pooled. Once the column has been scrolled out of view, the element the popover was
+ * anchored to belongs to another column, or to none, and the column has another one when it is back.
+ */
+function headerAnchor<R>(
+    model: AVGridModel<R>,
+    columnKey: string,
+    anchor: Element | Point,
+): (() => Element | undefined) | undefined {
+    if (!(anchor instanceof Element) || headerFor(model, columnKey)?.contains(anchor) !== true) {
+        return undefined;
     }
-    return undefined;
+    return anchor.matches(FUNNEL)
+        ? () => funnelFor(model, columnKey)
+        : () => headerFor(model, columnKey);
 }
 
 /**
@@ -134,6 +154,7 @@ export function showFilterPopover<R>(
 
     const popover = new Popover<Filter>({
         anchor,
+        currentAnchor: headerAnchor(model, columnKey, anchor),
         // An element anchor resolves its own mount host; a *point* — `showFilterPopover` takes
         // one, so a host can open a column's filter from its own UI — has nothing to ask, and
         // the grid root answers instead. See `popoverHost` (task 63).
@@ -207,6 +228,8 @@ export function showFilterPopover<R>(
         body = optionsBody;
     }
     popover.content.appendChild(body.element);
+    popover.root.setAttribute("role", "dialog");
+    popover.root.setAttribute("aria-label", filter.columnName ?? columnKey);
 
     // The funnel of the column being edited stays lit while the popover is open, so a user who
     // has scrolled sideways can see which column they are filtering.
@@ -214,10 +237,16 @@ export function showFilterPopover<R>(
     model.update({ rows: [0] });
 
     const closed = popover.show().then((applied) => {
-        body.destroy();
+        // First, because a host's body may throw when it is destroyed, and a popover that still
+        // counts as open would make the next click on the funnel close it instead of opening one.
         if (model.flags.filterPopover?.close === popover.close) {
             model.flags.filterPopover = undefined;
             model.update({ rows: [0] });
+        }
+        try {
+            body.destroy();
+        } catch (e) {
+            console.warn(`av-grid: the filter body of column "${columnKey}" threw in destroy:`, e);
         }
         return applied;
     });

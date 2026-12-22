@@ -152,6 +152,28 @@ export class MeasuredRowGrid {
     }
 
     /**
+     * Rows were inserted, removed or reordered: forget the measured heights from `fromRow` down, and
+     * draw again.
+     *
+     * ```js
+     * entries.splice(5, 1);
+     * grid.invalidate(5);
+     * ```
+     *
+     * Heights are kept by row index, so without this every row below would have the height of
+     * another one until it is drawn. The rows on screen are measured in the same call. The others
+     * have the height an unmeasured row has, or that of `getInitialRowHeight`, until they are drawn.
+     * Appending rows at the end needs no call.
+     */
+    invalidate(fromRow = 0): void {
+        if (this.inert) return;
+        this.heights.invalidate(fromRow);
+        // At once, and committed at once, so that the browser never shows the assumed heights.
+        this.grid.model.update({ all: true, force: true });
+        this.heights.commitPending();
+    }
+
+    /**
      * Replace some or all options.
      *
      * The height policy is **mutated** rather than rebuilt, and the wrapped `renderCell` and

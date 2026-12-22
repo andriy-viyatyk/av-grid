@@ -31,6 +31,7 @@
  */
 
 import { RenderGrid, type RenderCellParams, type RowAlign } from "av-render-grid";
+import { isImeKey } from "../core/keys";
 import { searchWords } from "../gridUtils";
 import { applyCellStyle, setText } from "./cellDom";
 import { checkedIcon, indeterminateIcon, uncheckedIcon } from "./icons";
@@ -126,12 +127,8 @@ export class VirtualList {
     private selectedOrder: VirtualListValue[] = [];
     private searchText = "";
     private _activeIndex = -1;
-    /**
-     * The listbox id, in single-pick mode only — the rows' ids derive from it. A checklist keeps
-     * no ARIA roles of its own: it is a group of checkboxes in a filter panel, not a listbox, and
-     * its DOM is left exactly as it was before the roles were added.
-     */
-    private readonly listboxId?: string;
+    /** The listbox id. The rows' ids derive from it. */
+    private readonly listboxId = `avg-list-${++listSeq}`;
 
     constructor(options: VirtualListOptions) {
         this.options = options;
@@ -147,6 +144,7 @@ export class VirtualList {
             this.searchInput.className = "avg-list-search";
             this.searchInput.type = "text";
             this.searchInput.placeholder = options.searchPlaceholder ?? "search…";
+            this.searchInput.setAttribute("aria-controls", this.listboxId);
             this.element.appendChild(this.searchInput);
         }
 
@@ -154,6 +152,10 @@ export class VirtualList {
             this.selectAllRow = document.createElement("div");
             this.selectAllRow.className = "avg-list-item avg-list-all";
             this.selectAllRow.setAttribute("data-list-action", "all");
+            // A stop of its own for Tab, between the search box and what follows the list: Space
+            // in the search box is a space, so the keys of the list cannot reach it.
+            this.selectAllRow.setAttribute("role", "checkbox");
+            this.selectAllRow.tabIndex = 0;
             this.selectAllRow.innerHTML = `${UNCHECKED}<span class="avg-list-label"></span>`;
             setText(
                 this.selectAllRow.lastElementChild as HTMLElement,
@@ -164,11 +166,9 @@ export class VirtualList {
 
         this.body = document.createElement("div");
         this.body.className = "avg-list-body";
-        if (!multiple) {
-            this.listboxId = `avg-list-${++listSeq}`;
-            this.body.id = this.listboxId;
-            this.body.setAttribute("role", "listbox");
-        }
+        this.body.id = this.listboxId;
+        this.body.setAttribute("role", "listbox");
+        if (multiple) this.body.setAttribute("aria-multiselectable", "true");
         this.element.appendChild(this.body);
 
         this.emptyEl = document.createElement("div");
@@ -218,6 +218,7 @@ export class VirtualList {
 
         this.emptyEl.style.display = this.filtered.length ? "none" : "";
         this.syncSelectAll();
+        this.syncActive();
     }
 
     // =========================================================================================
@@ -319,16 +320,16 @@ export class VirtualList {
     }
 
     /**
-     * The DOM id the row at this *visible* index carries, for `aria-activedescendant` — single-pick
-     * lists only; `undefined` on a checklist, or for an index with no row.
+     * The DOM id the row at this *visible* index carries, for `aria-activedescendant`. `undefined`
+     * for an index with no row.
      */
     optionId(index: number): string | undefined {
-        if (!this.listboxId || index < 0 || index >= this.filtered.length) return undefined;
+        if (index < 0 || index >= this.filtered.length) return undefined;
         return `${this.listboxId}-${index}`;
     }
 
-    /** The listbox element's id — single-pick lists only. */
-    get listId(): string | undefined {
+    /** The listbox element's id. */
+    get listId(): string {
         return this.listboxId;
     }
 
@@ -354,6 +355,7 @@ export class VirtualList {
         const hadFocus = this.element.contains(document.activeElement);
         this.searchInput.style.display = visible ? "" : "none";
         if (!visible && this.searchText) this.setSearch("");
+        this.syncActive();
         this.measure();
         if (hadFocus) this.focus();
     }
@@ -363,7 +365,12 @@ export class VirtualList {
         // forty thousand options, and the arrow keys still work from there — they bubble to
         // the root, which is where the keyboard map lives.
         if (this.searchVisible) this.searchInput!.focus();
-        else this.render.model.gridRef.current?.focus({ preventScroll: true });
+        else this.body.focus({ preventScroll: true });
+    }
+
+    /** **Internal, not public API.** What stands in place of the rows when there are none. */
+    setEmptyLabel(text: string): void {
+        setText(this.emptyEl, text);
     }
 
     scrollToIndex(index: number, align: RowAlign = "nearest"): void {
@@ -416,14 +423,16 @@ export class VirtualList {
         else el.removeAttribute("data-active");
         if (item?.disabled) el.setAttribute("data-disabled", "");
         else el.removeAttribute("data-disabled");
-        // The option semantics, single-pick only (`listboxId` is the flag). Written on every
-        // paint, never only when "needed": the element is pooled, so the id and the
-        // `aria-selected` it arrives with are another row's.
-        if (this.listboxId) {
-            el.setAttribute("role", "option");
-            el.id = `${this.listboxId}-${p.row}`;
-            el.setAttribute("aria-selected", selected ? "true" : "false");
-        }
+        // Written on every paint, never only when "needed": the element is pooled, so the id and
+        // the state it arrives with are another row's. A row with a checkbox is *checked*.
+        el.setAttribute("role", "option");
+        el.id = `${this.listboxId}-${p.row}`;
+        el.setAttribute(
+            this.options.multiple === false ? "aria-selected" : "aria-checked",
+            selected ? "true" : "false",
+        );
+        if (item?.disabled) el.setAttribute("aria-disabled", "true");
+        else el.removeAttribute("aria-disabled");
 
         setText(label, item ? (item.label ?? String(item.value)) : "");
         setText(count, item?.count === undefined ? "" : String(item.count));
@@ -446,6 +455,7 @@ export class VirtualList {
         this._activeIndex = this.filtered.length ? 0 : -1;
         this.emptyEl.style.display = this.filtered.length ? "none" : "";
         this.syncSelectAll();
+        this.syncActive();
         this.render.model.update({ all: true });
         void this.render.model.scrollToRow(0, "top");
     }
@@ -468,6 +478,10 @@ export class VirtualList {
                   ? "some"
                   : "none";
         const box = this.selectAllRow.firstElementChild as HTMLElement;
+        this.selectAllRow.setAttribute(
+            "aria-checked",
+            state === "all" ? "true" : state === "some" ? "mixed" : "false",
+        );
         if (box.getAttribute("data-checked") === state) return;
         box.innerHTML =
             state === "all" ? CHECKED : state === "some" ? INDETERMINATE : UNCHECKED;
@@ -510,6 +524,15 @@ export class VirtualList {
     };
 
     private onKeyDown = (e: KeyboardEvent): void => {
+        if (isImeKey(e)) return;
+        if (e.target === this.selectAllRow && (e.key === " " || e.key === "Enter")) {
+            e.preventDefault();
+            this.toggleAll();
+            return;
+        }
+        // The caret's, in a text box.
+        if (e.target === this.searchInput && (e.key === "Home" || e.key === "End")) return;
+
         const moves: Record<string, VirtualListMove> = {
             ArrowDown: 1,
             ArrowUp: -1,
@@ -549,10 +572,26 @@ export class VirtualList {
         }
     };
 
+    /**
+     * Say which row is highlighted on the element the keys go to. A checklist without a search box
+     * is that element itself, and has to be reachable; a single-pick list is driven by the input
+     * of its host.
+     */
+    private syncActive(): void {
+        const search = this.searchVisible ? this.searchInput : undefined;
+        this.body.tabIndex = search || this.options.multiple === false ? -1 : 0;
+        const id = this.optionId(this._activeIndex);
+        for (const el of [this.searchInput, this.body]) {
+            if (id && el === (search ?? this.body)) el.setAttribute("aria-activedescendant", id);
+            else el?.removeAttribute("aria-activedescendant");
+        }
+    }
+
     private setActive(index: number): void {
         if (index === this._activeIndex) return;
         const previous = this._activeIndex;
         this._activeIndex = index;
+        this.syncActive();
         // Two rows dirty, not the viewport: the one losing the highlight and the one gaining
         // it. Holding ArrowDown through 40,000 options repaints two rows per keystroke.
         const rows = [previous, index].filter((r) => r >= 0);

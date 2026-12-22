@@ -307,3 +307,86 @@ describe("the mount host (task 63)", () => {
         );
     });
 });
+
+describe("focus and roles", () => {
+    const focused = (): Element => document.activeElement!;
+    const highlighted = (): string | null | undefined => {
+        const id = focused().getAttribute("aria-activedescendant");
+        return id === null ? null : document.getElementById(id)?.textContent;
+    };
+
+    it("leaves the focus where an item has put it", () => {
+        const input = document.body.appendChild(document.createElement("input"));
+        const menu = make([{ label: "Rename", onClick: () => input.focus() }]);
+        void menu.show();
+        rows()[0].click();
+        expect(menu.isOpen).toBe(false);
+        expect(focused()).toBe(input);
+    });
+
+    it("leaves it there from a submenu too", async () => {
+        const input = document.body.appendChild(document.createElement("input"));
+        const menu = make([
+            { label: "More", items: [{ label: "Rename", onClick: () => input.focus() }] },
+        ]);
+        void menu.show();
+        rows()[0].click();
+        expect(rows()[0].getAttribute("aria-expanded")).toBe("true");
+        rows()[1].click();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(menu.isOpen).toBe(false);
+        expect(focused()).toBe(input);
+    });
+
+    it("is a menu of menu items, and names the highlighted one", () => {
+        void make([
+            { label: "Copy" },
+            { label: "Paste", disabled: true },
+            { label: "Ascending", selected: true },
+            { label: "More", items: [{ label: "x" }] },
+        ]).show();
+        expect(focused().getAttribute("role")).toBe("menu");
+        expect(rows().map((r) => r.getAttribute("role"))).toEqual([
+            "menuitem",
+            "menuitem",
+            "menuitemcheckbox",
+            "menuitem",
+        ]);
+        expect(rows()[1].getAttribute("aria-disabled")).toBe("true");
+        expect(rows()[2].getAttribute("aria-checked")).toBe("true");
+        expect(rows()[3].getAttribute("aria-haspopup")).toBe("menu");
+        // It opens on the current value.
+        expect(highlighted()).toContain("Ascending");
+        key("ArrowUp");
+        expect(highlighted()).toContain("Paste");
+    });
+
+    it("shows the highlight that Enter acts on after a search", () => {
+        const items = Array.from({ length: MENU_SEARCH_THRESHOLD + 1 }, (_, i) => ({
+            label: `item ${i}`,
+            selected: i === 0,
+        }));
+        void make(items).show();
+        const search = focused() as HTMLInputElement;
+        expect(search.className).toContain("avg-menu-search");
+        search.value = "item";
+        search.dispatchEvent(new Event("input", { bubbles: true }));
+        expect(rows()[0].hasAttribute("data-active")).toBe(true);
+        expect(highlighted()).toContain("item 0");
+
+        key("ArrowDown");
+        search.value = "item 2";
+        search.dispatchEvent(new Event("input", { bubbles: true }));
+        expect(document.querySelectorAll("[data-active]")).toHaveLength(0);
+        expect(highlighted()).toBeNull();
+    });
+
+    it("leaves Enter to an input method", () => {
+        const onClick = vi.fn();
+        void make([{ label: "Copy", onClick }]).show();
+        key("ArrowDown");
+        const composing = { key: "Enter", bubbles: true, isComposing: true };
+        focused().dispatchEvent(new KeyboardEvent("keydown", composing));
+        expect(onClick).not.toHaveBeenCalled();
+    });
+});

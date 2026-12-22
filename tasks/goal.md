@@ -435,7 +435,8 @@ could not reach on its own.
 **Non-goals:** row grouping, a **tree row engine** (hierarchical input, an owned `expanded` map,
 tree-aware sort and filter — the *gutter* on one column over a host-derived flat row list is in, as
 `treeColumn`, phase 17; the engine stays the host's, see `plan.md` open question 5), frozen row
-groups, pagination, aggregation rows, server-side data models. Tabulator covers these; av-grid's differentiator is raw scale,
+groups, pagination, aggregation rows, server-side data models, **undo** (the rows are the host's, and so
+is their history). Tabulator covers these; av-grid's differentiator is raw scale,
 and every feature added is a chance to reintroduce a full-viewport repaint.
 
 ---

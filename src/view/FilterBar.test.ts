@@ -513,3 +513,84 @@ describe("pinned chips", () => {
         bar.destroy();
     });
 });
+
+describe("the bar from the keyboard", () => {
+    const chip = (key: string, action = "edit"): HTMLElement =>
+        bar().querySelector<HTMLElement>(
+            `.avg-filter-chip[data-column-key="${key}"] [data-action="${action}"]`,
+        )!;
+    const press = (key: string): void => {
+        document.activeElement!.dispatchEvent(
+            new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+        );
+    };
+    const filtered = (): AVGrid<any> =>
+        create({
+            rows,
+            filterBar: true,
+            filters: [
+                { columnKey: "status", type: "options", value: [{ value: "open" }] },
+                { columnKey: "team", type: "options", value: [{ value: "data" }] },
+            ],
+        });
+    const popover = (): Element | null => document.querySelector(".avg-filter-popover");
+
+    it.each(["Enter", " "])("opens a chip with %j", async (key) => {
+        filtered();
+        expect(chip("status").tabIndex).toBe(0);
+        expect(chip("status").getAttribute("role")).toBe("button");
+        expect(chip("status").getAttribute("aria-expanded")).toBe("false");
+        chip("status").focus();
+        press(key);
+        await settle();
+        expect(popover()).not.toBeNull();
+        expect(chip("status").getAttribute("aria-expanded")).toBe("true");
+    });
+
+    it("has the focus on the chip again after its filter was changed", async () => {
+        const grid = filtered();
+        chip("status").focus();
+        press("Enter");
+        await settle();
+        grid.applyFilter({ columnKey: "status", value: [{ value: "done" }] });
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        await settle();
+        expect(document.activeElement).toBe(chip("status"));
+    });
+
+    it("goes to the next chip when one is removed, and to the grid after the last", () => {
+        const grid = filtered();
+        chip("status", "remove").focus();
+        click(chip("status", "remove"));
+        expect(document.activeElement).toBe(chip("team", "remove"));
+        click(chip("team", "remove"));
+        expect(document.activeElement).toBe(grid.element);
+    });
+
+    it("goes to the grid when all are removed", () => {
+        const grid = filtered();
+        const clear = bar().querySelector<HTMLElement>('[data-action="clear-all"]')!;
+        clear.focus();
+        click(clear);
+        expect(document.activeElement).toBe(grid.element);
+    });
+
+    it("keeps the focus on a chip when another filter changes", () => {
+        const grid = filtered();
+        chip("team").focus();
+        grid.applyFilter({ columnKey: "status", value: [{ value: "done" }] });
+        expect(document.activeElement).toBe(chip("team"));
+    });
+
+    it("shows a new tooltip when only the hidden values changed", () => {
+        const values = (last: string) =>
+            ["aaaaaaaaaaaaaaaaaaaaaaaaa", "b", last].map((value) => ({ value }));
+        const grid = create({
+            rows,
+            filterBar: true,
+            filters: [{ columnKey: "name", type: "options", value: values("c") }],
+        });
+        grid.applyFilter({ columnKey: "name", value: values("d") });
+        expect(chip("name").title).toMatch(/b, d$/);
+    });
+});

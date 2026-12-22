@@ -12,6 +12,7 @@
  * outlives its edit.
  */
 
+import { isImeKey, isTabKey } from "../core/keys";
 import type { EditorContext, MountedCellEditor } from "../types";
 
 /**
@@ -103,6 +104,10 @@ export function createCellInput<R>(ctx: EditorContext<R>): MountedCellEditor {
     input.addEventListener("input", () => ctx.setValue(input.value));
 
     input.addEventListener("keydown", (e: KeyboardEvent) => {
+        if (isImeKey(e)) {
+            e.stopPropagation();
+            return;
+        }
         switch (e.key) {
             case "Enter":
                 e.preventDefault();
@@ -113,6 +118,10 @@ export function createCellInput<R>(ctx: EditorContext<R>): MountedCellEditor {
                 ctx.cancel();
                 break;
             case "Tab":
+                // Not prevented here: from the last cell the grid lets Tab leave, and only the
+                // browser can move the focus out of it.
+                if (isTabKey(e)) ctx.commitAndPass(e);
+                break;
             case "ArrowUp":
             case "ArrowDown":
                 // Commit, then let the grid move the focus one cell — the grid's own key

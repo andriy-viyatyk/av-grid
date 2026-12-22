@@ -400,6 +400,13 @@ export class RenderGrid {
         this.spacerX = div("render-grid-scrollbar-spacer");
         this.stripX = div("render-grid-scrollbar-x", "avg-scrollbar-x");
         this.stripX.append(this.spacerX);
+        // A browser puts a scroller without focusable content into the tab order. These two only
+        // repeat what the viewport does, and nothing can be done in them with a key. A press on
+        // one scrolls, and leaves the focus where it is.
+        for (const strip of [this.stripY, this.stripX]) {
+            strip.tabIndex = -1;
+            strip.addEventListener("mousedown", (e) => e.preventDefault());
+        }
         this.root.append(this.stripY, this.stripX);
 
         this.applyStaticStyles();
@@ -452,6 +459,7 @@ export class RenderGrid {
     revalidate(): void {
         if (this.destroyed) return;
         this.model.revalidateScroll();
+        this.recheckStrips();
     }
 
     /**
@@ -498,6 +506,7 @@ export class RenderGrid {
         // The chain itself may be what moved, so re-bind before checking.
         this.watchHost();
         this.model.revalidateScroll();
+        this.recheckStrips();
     };
 
     get stats(): RenderGridStats {
@@ -726,6 +735,19 @@ export class RenderGrid {
         });
     }
 
+    /**
+     * The browser may have discarded the strips' position, together with the viewport's: they are
+     * scrollers of the same subtree. That the model has not moved says nothing about them, so here,
+     * and only here, the DOM is asked. On the next frame, when a drag of the user has been heard.
+     */
+    private recheckStrips(): void {
+        requestAnimationFrame(() => {
+            if (this.destroyed) return;
+            const { x, y } = this.model.offset;
+            if (this.stripX.scrollLeft !== x || this.stripY.scrollTop !== y) this.writeStrips(x, y);
+        });
+    }
+
     /** Paint now, dropping a paint already queued for this frame. */
     private paintNow(): void {
         if (this.rafId !== undefined) {
@@ -773,6 +795,7 @@ export class RenderGrid {
             // (nothing moved), so the offset has somewhere real to land.
             if (this.model.scrollNeedsRestore) {
                 this.model.restoreScroll();
+                this.recheckStrips();
             }
             // Nothing was drawn, but the container may have just become scrollable — and a
             // queued scroll must not wait for a geometry change that may never come. A grid
@@ -852,6 +875,7 @@ export class RenderGrid {
         // undoes the scroll. See `restoreScroll`.
         if (this.model.scrollNeedsRestore) {
             this.model.restoreScroll();
+            this.recheckStrips();
         }
 
         // Last, and after the restore deliberately. Both write `scrollTop`; a queued scroll is

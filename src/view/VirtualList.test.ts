@@ -475,7 +475,7 @@ describe("moveActive", () => {
     });
 });
 
-describe("listbox semantics, single-pick only", () => {
+describe("listbox semantics", () => {
     it("gives a single-pick list a listbox with option rows", async () => {
         const list = makeList({ items: items(5), multiple: false, selected: [1] });
         await nextFrame();
@@ -497,16 +497,38 @@ describe("listbox semantics, single-pick only", () => {
         expect(a.optionId(0)).not.toBe(b.optionId(0));
     });
 
-    it("leaves a checklist exactly as it was — no roles, no ids", async () => {
+    it("gives a checklist checked options, and says which one is highlighted", async () => {
         const list = makeList({ items: items(5), selected: [1] });
         await nextFrame();
-        expect(list.element.querySelector("[role]")).toBeNull();
-        expect(list.listId).toBeUndefined();
-        expect(list.optionId(0)).toBeUndefined();
+        const listbox = list.element.querySelector('[role="listbox"]')!;
+        expect(listbox.getAttribute("aria-multiselectable")).toBe("true");
         for (const row of rows(list)) {
-            expect(row.id).toBe("");
+            const index = Number(row.dataset.index);
+            expect(row.getAttribute("role")).toBe("option");
+            expect(row.id).toBe(list.optionId(index));
+            expect(row.getAttribute("aria-checked")).toBe(index === 1 ? "true" : "false");
             expect(row.hasAttribute("aria-selected")).toBe(false);
         }
+        const search = list.element.querySelector("input")!;
+        expect(search.getAttribute("aria-controls")).toBe(list.listId);
+        expect(search.getAttribute("aria-activedescendant")).toBe(list.optionId(0));
+        key(list, "ArrowDown", search);
+        expect(search.getAttribute("aria-activedescendant")).toBe(list.optionId(1));
+        list.setSearch("nothing like it");
+        expect(search.hasAttribute("aria-activedescendant")).toBe(false);
+    });
+
+    it("takes the focus itself when there is no search box", async () => {
+        const list = makeList({ items: items(5), search: false });
+        const body = list.element.querySelector<HTMLElement>('[role="listbox"]')!;
+        expect(body.tabIndex).toBe(0);
+        list.focus();
+        expect(document.activeElement).toBe(body);
+        key(list, "ArrowDown", body);
+        expect(body.getAttribute("aria-activedescendant")).toBe(list.optionId(1));
+        // A single-pick list is driven by somebody else's input, and is no stop for Tab.
+        const single = makeList({ search: false, multiple: false });
+        expect(single.element.querySelector<HTMLElement>('[role="listbox"]')!.tabIndex).toBe(-1);
     });
 
     it("rewrites a recycled row's id and aria-selected — a pooled row arrives dirty", async () => {
@@ -574,5 +596,45 @@ describe("height", () => {
         const list = makeList({ items: items(3) });
         await nextFrame();
         expect(list.render.model.renderInfo.current.innerSize.height).toBe(3 * 24);
+    });
+});
+
+describe("the keys of a checklist", () => {
+    const all = (list: VirtualList): HTMLElement =>
+        list.element.querySelector<HTMLElement>('[data-list-action="all"]')!;
+
+    it("reaches and toggles select-all from the keyboard", () => {
+        const list = makeList({ items: items(3), selected: [1] });
+        expect(all(list).tabIndex).toBe(0);
+        expect(all(list).getAttribute("aria-checked")).toBe("mixed");
+        key(list, " ", all(list));
+        expect(list.getSelected().sort()).toEqual([0, 1, 2]);
+        expect(all(list).getAttribute("aria-checked")).toBe("true");
+        key(list, "Enter", all(list));
+        expect(list.getSelected()).toEqual([]);
+        expect(all(list).getAttribute("aria-checked")).toBe("false");
+    });
+
+    it("leaves Home and End in the search box to the caret", () => {
+        const list = makeList({ items: items(5) });
+        const search = list.element.querySelector("input")!;
+        list.setActiveIndex(2);
+        for (const k of ["Home", "End"]) {
+            const e = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true });
+            search.dispatchEvent(e);
+            expect(e.defaultPrevented).toBe(false);
+        }
+        expect(list.activeIndex).toBe(2);
+        key(list, "End");
+        expect(list.activeIndex).toBe(4);
+    });
+
+    it("leaves Enter to an input method", () => {
+        const list = makeList({ items: items(3) });
+        const search = list.element.querySelector("input")!;
+        search.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Enter", bubbles: true, isComposing: true }),
+        );
+        expect(list.getSelected()).toEqual([]);
     });
 });

@@ -184,6 +184,7 @@ AVGrid.create(el, {
 | `selected` | `readonly string[]` | `[]` | Initially selected rows, **by row key**. |
 | `onSelectionChange` | `(keys: string[]) => void` | — | The checkbox selection changed. Call `getSelectedRows()` for the objects — that is O(rows) and so is not done for you. |
 | `focus` | `CellFocus<R> \| null` | `null` | The focused cell and the range around it. Keys alone are enough; `selection` may be omitted for a single cell. The same value `onFocusChange` reports, and safe to hand straight back — see [Focus and range selection](#focus-and-range-selection). |
+| `tabWraps` | `boolean` | `false` | Keep `Tab` inside the grid. By default `Tab` leaves it from the last cell and `Shift+Tab` from the first — see [Leaving the grid](#leaving-the-grid-with-tab). |
 
 ```js
 AVGrid.create(el, {
@@ -240,6 +241,9 @@ key, not by position:
 
 That needs a key that survives. Rows without an `id` of any kind are known by their object, so a
 `setRows()` that rebuilds *all* of them ends an open edit with `"rowRemoved"`. Pass `getRowKey`.
+
+**There is no undo.** The grid writes into your rows and keeps no history, so undo belongs to whoever
+owns the data. `onEdit` has the previous value of every cell.
 
 **Editing holds the row order still**, so that a value typed into a sorted or filtered column does not
 pull the row away. The order is held from the moment an editor opens until the sort, the search or a
@@ -307,9 +311,17 @@ AVGrid.create(el, {
 always work — an API call is the host's own decision, and needing to set an option before your own
 code may call a method is a trap, not a safeguard.
 
-The row that `ArrowDown` adds off the bottom is taken back if the focus leaves it without anyone
-typing in it, so holding the key to read the end of a grid does not leave a blank row behind. A value
-you wrote yourself, after returning `false` from `onEdit`, counts as typing.
+The row that `ArrowDown` or `Tab` adds off the bottom is taken back if the focus leaves it without
+anyone typing in it, so holding the key to read the end of a grid does not leave a blank row behind. A
+value you wrote yourself, after returning `false` from `onEdit`, counts as typing. Both callbacks have
+**`provisional: true`** for such a row. A host that saves on every change can wait for the `onEdit` that
+follows when something is entered:
+
+```js
+onAddRows: (e) => { if (!e.provisional) save(); },
+onDeleteRows: (e) => { if (!e.provisional) save(); },
+onEdit: () => save(),
+```
 
 ### Clipboard
 
@@ -1114,7 +1126,7 @@ why the policy lives in the editor rather than in the grid.
 | `pointerX` | `number \| undefined` | Client x of the click, when `openedBy` is `"pointer"`. |
 | `setValue(v)` | | Record a value. Does not write it: a commit does. |
 | `commit()` / `cancel()` | | End the edit, with or without writing. |
-| `commitAndPass(e)` | | Commit and hand the key back to the grid, which is how Tab moves on. Rarely needed — the grid already does this for Tab. |
+| `commitAndPass(e)` | | Commit and hand the key back to the grid, which is how Tab moves on. Rarely needed — the grid already does this for Tab. Do not call `preventDefault()` on a `Tab` first: the grid does when it has a cell to move to, and from the last one the browser has to take the focus out. |
 
 The four functions belong to **this** edit. Called after it has ended — by a server lookup that
 answers late — they write nothing and leave the edit that is open by then alone.
@@ -1400,7 +1412,7 @@ scrolled out from under an open popover re-anchors it to a different row.
 
 | Method | Returns | Notes |
 |---|---|---|
-| `getSelected()` | `string[]` | Row keys. |
+| `getSelected()` | `string[]` | Row keys, in the order they were selected. |
 | `getSelectedRows()` | `R[]` | The objects, in display order. O(rows) — call it when you need them. |
 | `setSelected(keys \| undefined)` | `void` | Accepts an array or a `Set`. |
 | `isSelected(rowKey)` | `boolean` | |
@@ -1763,8 +1775,8 @@ interface InvalidEditEvent<R> {
     colIndex: number;    // -1 likewise
     reason: "invalid" | "rowRemoved" | "columnRemoved";
 }
-interface AddRowsEvent<R>     { rows: R[]; index: number }
-interface DeleteRowsEvent<R>  { rows: R[]; rowKeys: string[] }
+interface AddRowsEvent<R>     { rows: R[]; index: number; provisional?: boolean }
+interface DeleteRowsEvent<R>  { rows: R[]; rowKeys: string[]; provisional?: boolean }
 interface AddColumnsEvent<R>  { columns: Column<R>[]; index: number }
 interface DeleteColumnsEvent<R> { columns: Column<R>[]; columnKeys: string[] }
 ```
@@ -2014,8 +2026,10 @@ onGetOptions: async (columns, filters, columnKey, search) =>
     (await fetch(`/values/${columnKey}?q=${search ?? ""}`)).json(),
 ```
 
-The list shows a loading row until the promise resolves, and a response overtaken by a newer one
-is discarded. Ignore `search` and the list narrows the returned options itself.
+The list says *loading…* until the promise resolves. While it asks again for a search, it keeps the
+options it has, narrowed to the text, and a response overtaken by a newer one is discarded. Ignore
+`search` and the list narrows the returned options itself. A call that throws, rejects or returns no
+array is logged and leaves an empty list.
 
 ```ts
 interface DisplayOption<T = any> { value: T; label: string; italic?: boolean; count?: number }
@@ -2330,7 +2344,7 @@ library's own items from yours.
 | `PageUp` / `PageDown` | One viewport |
 | `Home` / `End` | First / last row |
 | `Ctrl+Home` / `Ctrl+End` | First / last cell |
-| `Tab` / `Shift+Tab` | Next / previous cell, wrapping across rows |
+| `Tab` / `Shift+Tab` | Next / previous cell, going on into the next row. From the last cell, and with `Shift` from the first, it leaves the grid |
 | `Shift+` any of the above (not `Tab`) | Extend the range selection |
 | `Ctrl+A` | Select every cell, leaving out the checkbox and other `isStatusColumn` columns |
 | `Alt+↓` | Open the focused column's filter popover, anchored at its header — the Excel gesture |
@@ -2339,6 +2353,30 @@ library's own items from yours.
 
 `↓` on the last row, `Tab` off the last cell, and `Ctrl+→` off the last column each grow the grid
 by one, when the matching `can*` option is on.
+
+On a Mac, `Cmd` does what `Ctrl` does in all of these tables.
+
+#### Leaving the grid with Tab
+
+The grid is one stop in the tab order of the page, and `Tab` walks through its cells. Where there is no
+next cell the key is left to the browser, which goes on to the next control:
+
+- **`Tab` in the last cell** of the last row, and **`Shift+Tab` in the first cell** of the first row. An open
+  editor commits first. `Ctrl+End`, `Tab` is the short way out of a long grid.
+- **With `canAddRows`, `Tab` in the last cell adds a row instead**, so a table is filled in row by row
+  without the mouse. From the end of a new row that nothing was typed into it leaves, and takes that row
+  back.
+- **`Shift+Tab` when no cell is focused yet**: the grid is passed by. `Tab` goes to the first cell.
+
+What is focusable inside the grid, a link that a `render` hook drew for example, comes next in the tab
+order after the last cell. Give it `tabindex="-1"` if it should not.
+
+A page that is nothing but the grid can keep the key inside with `tabWraps: true`: `Tab` in the last cell
+then goes to the first column of the same row, and `Shift+Tab` in the first one to the last column. The
+event of a `Tab` that leaves is not prevented and does bubble, so a dialog can keep the focus inside
+itself.
+
+`Ctrl+Tab` and `Alt+Tab` are never the grid's.
 
 **Sorting has no keyboard binding.** A header click is the only built-in gesture — with
 `multiSort: true`, Ctrl+click (Cmd+click on macOS) appends a sort level, but that is a pointer
@@ -2351,7 +2389,7 @@ known gap in
 | Key | Does |
 |---|---|
 | `Enter` / `F2` | Open the editor, value selected |
-| any printable key | Open the editor with that character |
+| any printable key | Open the editor with that character. A key that goes to an input method opens it empty, and the text is composed there |
 | `Space` | Toggle a boolean column — or open its `editor`, if it has one |
 | `Enter` (boolean) | Toggle the selection to the focused cell's opposite |
 | `Escape` | Cancel |
@@ -2364,6 +2402,14 @@ known gap in
 | `Escape` (in the options editor) | Cancel — and only that: an enclosing modal `<dialog>` stays open |
 | `Escape` / `Tab` (in a custom `editor`) | Cancel / commit-and-move, bound by the grid unless the editor calls `preventDefault()` |
 | `Delete` | Clear every editable cell in the selection. A cleared number is `null`, not `0` — see [`validate`](#validate) |
+
+**While an input method (IME) composes text, every key is its own.** `Enter` accepts the candidate and
+does not commit the cell, and the same holds for `Tab`, `Escape` and the arrows, in the editors, the
+filter popovers and the menus. The composition also survives when the row under the editor moves, in
+browsers that have `moveBefore` (Chromium 133 and later). An editor of your own should ignore keys with
+`event.isComposing`; for `Tab` and `Escape` the grid already does. One limit: some systems switch the
+input method off while no text field has the focus, and then the *first* letter typed on a focused cell
+arrives as a plain one. `Enter` or `F2` opens the editor first.
 
 ### Clipboard
 
@@ -2525,11 +2571,12 @@ positioned, and their nesting can change.
 | `data-column-key` | The column's `key` |
 | `data-sort="asc" \| "desc"` | A sorted header cell. `aria-sort="ascending" \| "descending"` rides on the **primary** sorted column only; with `multiSort` and 2+ sorted columns, each sorted header holds its position number in an `avg-sort-pos` span |
 | `data-type="group-row"` / `data-type="group-cell"` | The column-group band and its cells (`Column.group`) — overlay divs above the header row, classed `avg-group-cell`, each carrying `data-group` with its label. `aria-hidden`, not pooled, and **no** `data-row` / `data-col`: a group cell stands for a span, not a coordinate |
-| `role` / `aria-*` | The root is `role="grid"` with live `aria-rowcount` / `aria-colcount` and `aria-multiselectable`; header cells `role="columnheader"` + `aria-colindex`; data and footer cells `role="gridcell"` + 1-based `aria-rowindex` / `aria-colindex` (the header is row 1). There are deliberately **no row elements**, so this is grid semantics with sort state exposed, not a fully conformant ARIA grid — see [capabilities.md](capabilities.md#accessibility--what-conformance-we-claim). |
+| `role` / `aria-*` | The root is `role="grid"` with live `aria-rowcount` / `aria-colcount` and `aria-multiselectable`; header cells `role="columnheader"` + `aria-colindex`; data and footer cells `role="gridcell"` + 1-based `aria-rowindex` / `aria-colindex` (the header is row 1). **`aria-activedescendant`** on the root names the focused cell while it is rendered; that cell, and no other, has an `id`, which changes with every move — do not select by it. There are deliberately **no row elements**, so this is grid semantics with sort state exposed, not a fully conformant ARIA grid — see [capabilities.md](capabilities.md#accessibility--what-conformance-we-claim). |
 | `data-resizable` | A header cell |
 | `data-pinned="left" \| "right"` | A pinned column's header cell. On `"right"`, the resize grip moves to the cell's left edge. |
 | `data-type="filter-button"` | The funnel inside a header cell |
 | `data-type="cell-editor"` | The open editor. For an `options` column it is a `div.avg-cell-select` holding **`input.avg-cell-select-input`** (the text, `role="combobox"` with `aria-expanded`, `aria-controls`, `aria-activedescendant` and, in strict mode with no match, `aria-invalid="true"`) and the `avg-cell-select-caret` span; `data-free-text` is present with `freeText`. Its list is a popover classed `avg-cell-select-popover` with **no `.avg-list-search`**; the list body is `role="listbox"` and each row `role="option"` with an `id` and `aria-selected`. |
+| `.avg-filter-chip-body`, `.avg-filter-popover`, `.avg-menu` | A chip's body is `role="button"` in the tab order, with `aria-expanded`. The filter popover is a `role="dialog"` named after its column. A menu is `role="menu"` with `role="menuitem"` rows (`menuitemcheckbox` for a `selected` one). |
 | `data-part="tree-indent"` / `data-part="tree-chevron"` | The tree gutter's guides and chevron slot inside a `treeColumn` cell (classed `avg-tree-cell`); the content follows in `avg-tree-content`. The first guide carries `data-first`; the slot is `avg-tree-chevron` (`data-expanded` when open, `data-inert` when there is no gesture), `avg-tree-stub`, or `avg-tree-busy` while `treeColumn.busy` holds. `aria-expanded` rides on the gridcell, with `aria-busy` beside it while busy. See [Tree column](#tree-column--treecolumn). |
 | `data-avg-action="add-row" \| "add-column"` | The two `+` buttons |
 | `data-avg-slot="content-end"` | The host's `extraElement`, which also carries `avg-extra` |
@@ -2839,6 +2886,9 @@ interface PopoverOptions {
 }
 ```
 
+With `autoFocus` the popover gives the focus back when it closes, unless something else has it by then:
+a menu item that opens a dialog, or focuses an input, keeps it there.
+
 **Never anchor to a data cell.** Cells are pooled, so one scrolled out from under an open popover
 silently re-anchors it to whatever the element became. Anchor to a header cell, a chip, or a point.
 
@@ -2891,10 +2941,11 @@ Methods: `setItems`, `getItems`, `getVisibleItems`, `setSelected`, `getSelected`
 `moveActive(move)` moves the highlight the way the list's own arrow keys do, for a caller whose
 keys arrive elsewhere: a number of rows, `"first"` / `"last"`, or `"pageUp"` / `"pageDown"`,
 clamped to the visible rows and scrolled into view; from no highlight (`setActiveIndex(-1)`) any
-move lands on a row. A **single-pick** list (`multiple: false`) is an ARIA listbox: its body
-carries `role="listbox"` and the id `listId`, each row `role="option"`, `aria-selected` and the id
-`optionId(index)` — what an input driving the list points `aria-activedescendant` at. A checklist
-carries none of these.
+move lands on a row. The list is an ARIA listbox: its body carries `role="listbox"` and the id
+`listId`, each row `role="option"` and the id `optionId(index)`, with `aria-selected` in a
+**single-pick** list (`multiple: false`) and `aria-checked` in a checklist. `aria-activedescendant` is on
+the list's own search box, or on its body when it shows none; an input of yours that drives the list
+points its own at `optionId(activeIndex)`. The select-all row is a checkbox and a stop for `Tab`.
 
 `setSearchVisible(false)` hides the search box of a list built with one and clears its text, so
 no search the user cannot see keeps narrowing the rows; focus inside the list stays inside it.

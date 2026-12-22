@@ -37,6 +37,7 @@ decision logs in `plan-done-01.md` … `plan-done-19.md`** — every one of them
 | 80 | Code review 2026-12-22, step 3: clipboard and values. One module for what a value is, one table for what is on the clipboard, and a copy between grids that keeps the values | ✅ Implemented — not yet released |
 | 81 | Code review 2026-12-22, step 4: options, focus and layout. One table for what every option is, a focus that is found by its key and scrolls only for the user, and columns that cannot disappear | ✅ Implemented — not yet released (a **minor**: `setOptions()` refuses what it used to ignore) |
 | 82 | Code review 2026-12-22, step 6: performance. The row layout is kept between frames, and a column change filters and sorts only when it is about the rows | ✅ Implemented — not yet released (a minor: the engine's `LengthFunc` is new) |
+| 83 | Code review 2026-12-22, step 8: keyboard, IME and accessibility. Tab leaves the grid, an input method keeps its keys, the focused cell is announced; and the open low bugs | ✅ Implemented — not yet released (a **minor**: `tabWraps`, `provisional`, `MeasuredRowGrid.invalidate()`; Tab in the last cell behaves differently) |
 
 ## Task 77 — the engine as its own package
 
@@ -401,6 +402,56 @@ and `JSON.stringify`; the largest gain found, in quoting, was 8 of about 100 ms.
 of 100,000 measured rows with hints still asks for 100,000 hints per frame. AVG-B33 (measured heights stay
 with the index) is a different question and waits for its step.
 
+## Task 83 — keyboard, IME and accessibility (code review, step 8)
+
+**From the review of 2026-12-22, roadmap item 8:** AVG-B34, B35, B38, B41, B48, B57 and B63, then B33 and
+B37, then the low bugs that were still open: B47, B51, B53 to B56, B58, B61, B62, B64 and B65.
+
+| Part | What it is now |
+|---|---|
+| `core/keys.ts` (new) | Whose key it is: an input method's, one with the command modifier (Ctrl or Cmd), a plain Tab. Every key handler asks here |
+| `FocusModel` | Decides whether Tab has a next cell before it prevents the key. Gives the focused cell an id and names it on the root |
+| `EditingModel` | The editors leave Tab to the grid. `mountEditor` moves an open editor with `moveBefore` and waits for a cell that is not in the document yet |
+| `StructureModel` | The blank row of `↓` and Tab is `provisional` in both events, and goes when Tab leaves the grid from it |
+| `Popover`, `Menu` | The focus goes back only when it is still inside, and through a menu that has closed. An anchor in a pooled header is looked up again |
+| `VirtualList`, `FilterBar`, `Menu` | Roles, states and `aria-activedescendant`; select-all and the chips are stops for Tab |
+| `MeasuredRowHeights`, `MeasuredRowGrid` (engine) | `invalidate(fromRow?)` forgets heights and measures what is on screen in the same call |
+| `RenderGrid` (engine) | Its scrollbars are out of the tab order, and are put back after the grid was moved in the page |
+
+**New public surface:** the option `tabWraps`; `provisional` on `AddRowsEvent` and `DeleteRowsEvent`;
+`MeasuredRowGrid.invalidate()`, with `invalidate()` and `commitPending()` on its `heights`.
+`VirtualList.listId` and `optionId()` answer for a checklist too.
+
+**Verified:** typecheck, the full suite and the build. The new tests were run against the code before this
+task: all fail there but three, which guard what must stay as it is. In headless Edge 159, the build before
+against this one, with real keys and with `Input.imeSetComposition`:
+
+| | Before | After |
+|---|---|---|
+| Tab in the last cell, also from its editor | first column of the row | the next control of the page |
+| Shift+Tab into the grid from behind it | the horizontal scrollbar | the grid |
+| Tab from the last cell in a modal `<dialog>` | stays in the grid | the dialog's next control |
+| Enter, Tab or ↓ of a composition (as a Mac sends them) | commits `に` | goes on composing |
+| Typing on a focused cell with an input method | `a2`, unchanged | `日` |
+| A row arrives above while `にほ` is composed into `日本` | `に日本` | `日本` |
+| The same, when the row moves into a cell that is new on screen | the focus is lost | the focus and the caret stay |
+| A menu item that opens the filter popover | the focus goes to the grid | the search box has it, and the grid after it |
+| Escape of a composition in a popover | closes it | ends the composition |
+| Header clicked: where is the browser's focus | the viewport | the root, which names the focused cell |
+| The accessibility tree of the root | no active descendant | `gridcell "s3"`, then `"s2"`, then `"a2"` |
+| Popover of a column scrolled out of view, and back | the corner of the window, for good | stays, and follows again |
+| Scrollbars after the grid was moved in the page | at the top | at the content |
+| Auto-scroll of a range drag, 25 px before the scrollbar | scrolls | does not |
+
+**Measured** at 100,000 rows, old and new by turns (benchmark row 2026-12-22, 83): a scroll frame and a full
+repaint cost the same, with the focused cell in and out of view.
+
+**Not verified:** a real input method, a screen reader, a Mac.
+
+**Noticed, not done here:** a boolean cell and the row checkbox have no text, so nothing is announced on
+them; a range selection has no `aria-selected`; sorting has no key; the funnel is a button without a
+name, because a name would become part of the header's. AVG-B60 waits for A8.
+
 ## Decision log
 
 | Decision | Why | Cost / notes |
@@ -540,3 +591,15 @@ with the index) is a different question and waits for its step.
 | 82.5 — a column change is compared by everything the columns say except `width` and `hidden`, as values copied out at the last run | `formatValue` and a filter's `match` are handed the whole column, so no list of fields is safe. A host may change its column objects in place | What a function in a column reads from *outside* cannot be seen: `setColumns(getColumns())` no longer searches again for that, `setRows(getRows())` does. Documented |
 | 82.6 — the columns of the search and those of the filters are compared apart | Hiding a column that is filtered *and* searched changes only the search. One list for both missed it, and the comparison with a new grid found that | — |
 | 82.7 — a resized or moved column no longer fires `onVisibleRowsChange`, and in a multi-sort no longer ends a held order | The rows did not change | It fired on every pointer move of a sorted grid |
+| 83.1 — Tab is left to the browser where there is no next cell, and the grid moves no focus itself | Only the browser knows what comes next, and a focus trap of a dialog has to see an ordinary Tab | What is focusable inside the grid, such as a link of a `render`, comes next. A tab index of `-1` takes it out |
+| 83.2 — the option is `tabWraps`, off by default | A host that does nothing gets the grid that can be left. No consumer looked at relies on the wrap: their editable grids add a row there | With it, today's behavior exactly |
+| 83.3 — Tab leaves the grid from the end of an untouched blank row, and takes the row back | Every Tab would add a row otherwise, or a blank one would stay in the data of whoever only passed through | A row somebody typed into adds the next one, also when the host writes the values itself |
+| 83.4 — Shift+Tab with no cell focused passes the grid | The focus came from behind it, and the first cell is not on the way back | Tab still enters at the first cell |
+| 83.5 — Tab with Ctrl, Alt or Cmd is not the grid's | It switches tabs and windows. The grid took it for Tab and stopped it | Seen by a host's own shortcut now |
+| 83.6 — one id, on the focused cell, another one for every coordinate | An id per cell is an attribute write per scrolled cell. With one constant id the attribute on the root would never change, and its change is what is reported | Nothing may select by it |
+| 83.7 — an input method's key on a focused cell opens an *empty* editor that has changed nothing | The composition starts in the element that has the focus by then. If no text comes, there is nothing to write | A system that switches the input method off outside text fields sends the first letter as a plain one. Documented |
+| 83.8 — the editor moves with `moveBefore`, and waits in the grid root between two cells | Everything else ends the composition: the half word stays and the finished one is added. A cell drawn first may be the old one, or not in the document yet | Where the browser has no `moveBefore`, the focus and the caret are given back as before, and the composition ends |
+| 83.9 — the filter list keeps its options while it asks for new ones | It emptied on every key. What it has is right, and is narrowed to the text already | "loading…" shows when nothing is left to show |
+| 83.10 — a checklist is a listbox with `aria-checked`, against decision 68.7 | It said nothing about its rows, and had no way to say which one is highlighted | The select-all row is a stop for Tab, because Space in the search box is a space |
+| 83.11 — `invalidate(fromRow?)`, and no row key | A key would be asked for every row in every frame. The host knows where it changed its rows | Rows that are not on screen are unmeasured until they are drawn |
+| 83.12 — `getSelected()` stays in the order of selection; its comment was wrong | Display order costs a pass over all rows, and `getSelectedRows()` has it | Documented |

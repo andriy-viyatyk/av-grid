@@ -351,7 +351,9 @@ export class RenderGridModel extends Model<RenderGridState> {
             }
             if (this.options.onResize) {
                 const cb = this.options.onResize;
-                Promise.resolve().then(() => cb(newSize));
+                Promise.resolve().then(() => {
+                    if (!this._disposed) cb(newSize);
+                });
             }
         }
     };
@@ -592,6 +594,7 @@ export class RenderGridModel extends Model<RenderGridState> {
 
     notifyChanges(oldInfo: RenderInputPrepared, newInfo: RenderInputPrepared): void {
         if (
+            !this._disposed &&
             this.options.onInnerSizeChange &&
             (oldInfo.innerSize.height !== newInfo.innerSize.height ||
                 oldInfo.innerSize.width !== newInfo.innerSize.width)

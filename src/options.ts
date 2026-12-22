@@ -118,6 +118,17 @@ export interface AVGridOptions<R = any> {
      */
     onSelectionChange?: ((selectedKeys: string[]) => void) | undefined;
 
+    /**
+     * Keep `Tab` inside the grid. Default `false`: from the last cell `Tab` goes on to whatever
+     * comes after the grid on the page, and `Shift+Tab` from the first cell to what comes before
+     * it, so that a user without a pointer can leave.
+     *
+     * With `true`, `Tab` in the last cell goes back to the first column of the last row, and
+     * `Shift+Tab` in the first cell to the last column of the first row. For a page that is
+     * nothing but the grid. With `canAddRows`, `Tab` in the last cell adds a row either way.
+     */
+    tabWraps?: boolean | undefined;
+
     // -----------------------------------------------------------------------
     // Editing
     // -----------------------------------------------------------------------

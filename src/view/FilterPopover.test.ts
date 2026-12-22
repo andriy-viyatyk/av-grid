@@ -338,6 +338,89 @@ describe("options", () => {
         expect(optionLabels()).toEqual(["done"]);
     });
 
+    it("says that it is loading, and keeps what it has while it asks again", async () => {
+        const pending: ((options: DisplayOption[]) => void)[] = [];
+        const grid = create({
+            rows,
+            onGetOptions: () => new Promise<DisplayOption[]>((r) => pending.push(r)),
+        });
+        void open(grid, "status");
+        await settle();
+        const empty = document.querySelector<HTMLElement>(".avg-filter-popover .avg-list-empty")!;
+        expect([empty.style.display, empty.textContent]).toEqual(["", "loading…"]);
+
+        pending[0]([
+            { value: "open", label: "open" },
+            { value: "done", label: "done" },
+        ]);
+        await settle();
+        expect(empty.style.display).toBe("none");
+
+        const search = document.querySelector<HTMLInputElement>(
+            ".avg-filter-popover .avg-list-search",
+        )!;
+        const type = (text: string): void => {
+            search.value = text;
+            search.dispatchEvent(new Event("input", { bubbles: true }));
+        };
+        type("op");
+        await settle();
+        expect(optionLabels()).toEqual(["open"]);
+        type("opal");
+        expect([empty.style.display, empty.textContent]).toEqual(["", "loading…"]);
+        pending[2]([]);
+        await settle();
+        expect([empty.style.display, empty.textContent]).toEqual(["", "no values"]);
+    });
+
+    it.each([
+        ["throws at once", () => { throw new Error("nope"); }],
+        ["returns nothing", () => undefined as any],
+        ["promises nothing", () => Promise.resolve(undefined) as any],
+    ])("survives a provider that %s", async (_, onGetOptions) => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const grid = create({ rows, onGetOptions });
+        void open(grid, "status");
+        await settle();
+        expect(popover()?.querySelector(".avg-list-empty")?.textContent).toBe("no values");
+        expect(warn).toHaveBeenCalled();
+        warn.mockRestore();
+    });
+
+    it("opens again after a body of the host threw in destroy", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const destroy = vi.fn().mockImplementationOnce(() => {
+            throw new Error("nope");
+        });
+        const grid = create({
+            rows,
+            columns: [
+                {
+                    key: "status",
+                    filter: {
+                        name: "mine",
+                        create: () => ({
+                            element: document.createElement("div"),
+                            getValue: () => undefined,
+                            destroy,
+                        }),
+                        match: () => true,
+                        label: () => "",
+                    },
+                },
+            ],
+        });
+        click(funnel(grid, "status"));
+        await settle();
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        await settle();
+        expect(popover()).toBeNull();
+        click(funnel(grid, "status"));
+        await settle();
+        expect(popover()).not.toBeNull();
+        warn.mockRestore();
+    });
+
     it("survives a provider that rejects", async () => {
         const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
         const grid = create({ rows, onGetOptions: () => Promise.reject(new Error("nope")) });

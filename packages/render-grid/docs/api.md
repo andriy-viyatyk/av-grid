@@ -370,6 +370,18 @@ included. The members forwarded from the shell are `model`, `root`, `scrollEleme
 itself and `grid.heights` is the policy, whose `heightOf(row)` is how a host caches a measurement
 to feed back through `getInitialRowHeight` next time.
 
+**After inserting, removing or reordering rows, call `grid.invalidate(fromRow)`.** Heights are kept
+by row index, so every row below the change would otherwise have the height of another one until it
+is drawn. `invalidate` forgets the heights from that row down (from the first one when it is left
+out) and draws again, so no `update()` is needed beside it. The rows on screen are measured in the
+same call; the others take the height of an unmeasured row until they are drawn. Appending at the end
+needs no call.
+
+```js
+entries.splice(5, 1);
+grid.invalidate(5);
+```
+
 **How it behaves.** One `ResizeObserver` watches every nominated element. A cell is measured
 synchronously when it is rendered, again when it is admitted, and once more in the following
 animation frame — the last of those is the only one that can see the layout the admission caused.

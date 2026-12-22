@@ -33,6 +33,7 @@
  * above the anchor, or the body.
  */
 
+import { isImeKey } from "../core/keys";
 import { resizeHandleIcon } from "./icons";
 
 /** `side-align`. `bottom-start` means below the anchor, left edges aligned. */
@@ -85,10 +86,18 @@ export interface PopoverOptions {
      * The anchor itself is always exempt — see `onDocumentPointerDown`.
      */
     ignoreOutside?: string;
-    /** Focus the popover on open, and restore the previous focus on close. Default `true`. */
+    /**
+     * Focus the popover on open, and restore the previous focus on close, unless the focus has
+     * gone somewhere else by then. Default `true`.
+     */
     autoFocus?: boolean;
     /** Defaults to the anchor's document, or the global one. */
     document?: Document;
+    /**
+     * **Internal, not public API.** For an anchor in a pooled element: finds the element that
+     * stands for it now. While there is none the popover stays where it is.
+     */
+    currentAnchor?: () => Element | null | undefined;
     /**
      * **Internal, not public API.** Where to mount. Defaults to `popoverHost()` of the anchor,
      * which is what every element-anchored caller wants; a caller anchored to a *point* has no
@@ -163,6 +172,22 @@ interface Rect {
     height: number;
 }
 
+/** Where the focus was before each popover took it, by the popover's root. */
+const focusBefore = new WeakMap<Element, Element | null>();
+
+/**
+ * The element to give the focus back to. A popover that a menu item opened took it from the menu,
+ * which is gone by now: then it is where the menu had it from.
+ */
+function focusTarget(root: Element): HTMLElement | undefined {
+    let target = focusBefore.get(root);
+    while (target && !target.isConnected) {
+        const popover = target.closest(".avg-popover");
+        target = popover && focusBefore.get(popover);
+    }
+    return target instanceof HTMLElement ? target : undefined;
+}
+
 export class Popover<T = void> {
     private static readonly openChangeListeners = new Set<(root: HTMLElement, open: boolean) => void>();
     private static readonly openChangeQueue: Array<[HTMLElement, boolean]> = [];
@@ -209,7 +234,8 @@ export class Popover<T = void> {
     private resolve?: (value: T | undefined) => void;
     private promise?: Promise<T | undefined>;
     private manualSize?: PopoverSize;
-    private previousFocus: Element | null = null;
+    /** Where the anchor was the last time it was in the document. */
+    private lastAnchorRect?: Rect;
     private observer?: ResizeObserver;
     /** The placement actually used, after flipping. The resize handle reads it. */
     private resolvedPlacement: PopoverPlacement;
@@ -274,7 +300,7 @@ export class Popover<T = void> {
             this.resolve = resolve;
         });
 
-        this.previousFocus = this.doc.activeElement;
+        focusBefore.set(this.root, this.doc.activeElement);
         // Resolved here rather than in the constructor: a dialog can open or close between a
         // popover being built and being shown, and the answer is only true at mount time.
         this.host().appendChild(this.root);
@@ -323,17 +349,22 @@ export class Popover<T = void> {
         this.observer?.disconnect();
         this.observer = undefined;
 
+        // Asked before the popover goes, and answered after: removing it takes the focus with it.
+        const { activeElement, body } = this.doc;
+        const hadFocus =
+            !activeElement || activeElement === body || this.root.contains(activeElement);
+
         this.root.remove();
         if (this.announcedOpen) {
             this.announcedOpen = false;
             Popover.emitOpenChange(this.root, false);
         }
         // Back where the user was — otherwise closing a filter popover leaves the grid
-        // unfocused and the next keystroke goes nowhere.
-        if (this.options.autoFocus !== false && this.previousFocus instanceof HTMLElement) {
-            this.previousFocus.focus({ preventScroll: true });
+        // unfocused and the next keystroke goes nowhere. Not when a menu item, or the page, has
+        // put the focus elsewhere meanwhile: that is where the user is now.
+        if (this.options.autoFocus !== false && hadFocus) {
+            focusTarget(this.root)?.focus({ preventScroll: true });
         }
-        this.previousFocus = null;
 
         const resolve = this.resolve;
         this.resolve = undefined;
@@ -460,9 +491,22 @@ export class Popover<T = void> {
         this.root.setAttribute("data-placement", this.resolvedPlacement);
     };
 
+    private anchorElement(): Element | null | undefined {
+        const { anchor, currentAnchor } = this.options;
+        if (currentAnchor) return currentAnchor();
+        return anchor instanceof Element ? anchor : undefined;
+    }
+
     private anchorRect(): Rect {
         const anchor = this.options.anchor;
-        if (anchor instanceof Element) return anchor.getBoundingClientRect();
+        if (anchor instanceof Element) {
+            const now = this.anchorElement();
+            // An anchor that is gone measures zero, which would put the popover into the corner.
+            if (now?.isConnected || !this.lastAnchorRect) {
+                this.lastAnchorRect = (now ?? anchor).getBoundingClientRect();
+            }
+            return this.lastAnchorRect;
+        }
         // A point is a zero-size rect, so every placement rule above applies to it unchanged.
         const { x, y } = anchor;
         return { top: y, left: x, bottom: y, right: x, width: 0, height: 0 };
@@ -482,14 +526,14 @@ export class Popover<T = void> {
         if (!target || this.root.contains(target)) return;
         // The anchor is exempt: whoever opened the popover owns what a second click on it
         // means, and closing here would race their toggle.
-        if (this.options.anchor instanceof Element && this.options.anchor.contains(target)) return;
+        if (this.anchorElement()?.contains(target)) return;
         if (this.options.ignoreOutside && target.closest?.(this.options.ignoreOutside)) return;
         this.options.onOutside?.(e);
         if (this.options.closeOnOutside !== false) this.close();
     };
 
     private onDocumentKeyDown = (e: KeyboardEvent): void => {
-        if (e.key !== "Escape") return;
+        if (e.key !== "Escape" || isImeKey(e)) return;
         // Stopped, not just handled: the grid cancels an in-progress edit on Escape, and a
         // popover open over the grid is the outermost thing the key can mean.
         e.preventDefault();

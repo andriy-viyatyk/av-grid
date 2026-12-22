@@ -916,6 +916,36 @@ describe("own scrollbars", () => {
         }
     });
 
+    it("takes the thumbs back to the content after the browser has discarded both", async () => {
+        const { grid, host } = track(createGrid());
+        const { y } = stripsOf(grid);
+        grid.container.scrollTop = 140;
+        grid.container.dispatchEvent(new Event("scroll"));
+        await nextFrame();
+        await nextFrame();
+        expect(y!.scrollTop).toBe(140);
+
+        // Moved to another place in the page: every scroller in it is back at zero, and none of
+        // them says so.
+        document.body.append(document.createElement("section"));
+        document.body.lastElementChild!.append(host);
+        y!.scrollTop = 0;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        await nextFrame();
+        await nextFrame();
+        expect(y!.scrollTop).toBe(140);
+    });
+
+    it("keeps its strips out of the tab order, and the focus where it is", () => {
+        const { grid } = track(createGrid());
+        for (const strip of Object.values(stripsOf(grid))) {
+            expect((strip as HTMLElement).tabIndex).toBe(-1);
+            const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+            strip!.dispatchEvent(press);
+            expect(press.defaultPrevented).toBe(true);
+        }
+    });
+
     it("takes its strips with it on destroy", () => {
         const { grid } = createGrid();
         expect(stripsOf(grid).y).not.toBeNull();

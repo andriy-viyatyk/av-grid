@@ -619,6 +619,13 @@ What is there, all pinned by tests:
   **`aria-sort`** — set with the sort, removed with it, never stale on a pooled element.
 - Data and footer cells are `role="gridcell"` with 1-based `aria-rowindex` / `aria-colindex`
   (the header is row 1); footer cells add `aria-readonly="true"`.
+- **The focused cell is announced.** The browser's focus stays on the root, whose
+  `aria-activedescendant` names the cell. Only that one cell has an id, so a scrolled cell costs two
+  comparisons and no attribute (measured: the same frame time, with the focus in and out of view).
+- **Tab leaves**, from the last cell, and Shift+Tab from the first; `tabWraps: true` keeps it inside. The
+  grid's own scrollbars are no stops of their own.
+- A filter's checklist is a listbox whose options are `aria-checked`, select-all is a checkbox that Tab
+  reaches, filter chips are buttons, and a menu has menu roles.
 - The whole grid drives from the keyboard: Tab reaches it, the first navigation key lands on the
   first cell, and navigation, range selection, editing, clipboard, the filter popover (**Alt+↓**,
   the Excel gesture, added by this audit) and the context menu (the Menu key, now resolved to the
@@ -628,6 +635,8 @@ What is there, all pinned by tests:
 - **The named gap: sorting has no keyboard binding.** A header click is the only built-in
   gesture; a keyboard-first consumer sorts through its own UI and `setSort()`. Header cells are
   not focusable — a header focus mode is a phase-11 question, not a quiet omission.
+- **Not announced:** a boolean cell and the row checkbox, which are drawn without a text, and the extent of
+  a range selection, because cells carry no `aria-selected`.
 
 Screenshots beat accessibility snapshots for *layout* testing here for the same reason: sticky-band
 bugs are invisible to the accessibility tree.

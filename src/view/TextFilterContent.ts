@@ -20,6 +20,7 @@
  * `aria-checked`), cyclable with the arrow keys as a radio group is.
  */
 
+import { isImeKey } from "../core/keys";
 import type { Filter, TextFilterOp, TextFilterValue } from "../types";
 import {
     DEFAULT_TEXT_FILTER_OPS,
@@ -159,7 +160,7 @@ export class TextFilterContent {
     }
 
     private onKeyDown = (e: KeyboardEvent): void => {
-        if (e.key !== "Enter") return;
+        if (e.key !== "Enter" || isImeKey(e)) return;
         e.preventDefault();
         e.stopPropagation();
         this.apply();

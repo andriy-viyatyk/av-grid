@@ -869,6 +869,9 @@ export interface EditorContext<R = any> {
      *
      * Rarely needed: the grid already binds Escape and Tab on the editor's element for you. Use
      * it to give another key the same "commit and move on" behaviour.
+     *
+     * The grid prevents the key when it moves the focus. Do not do that to a Tab yourself: from the
+     * last cell it leaves the grid, and only the browser can take it out.
      */
     commitAndPass: (e: KeyboardEvent) => void;
 }
@@ -976,12 +979,26 @@ export interface AddRowsEvent<R = any> {
     rows: R[];
     /** Where they go, as an index into the currently displayed rows. */
     index: number;
+    /**
+     * `true` for the blank row the grid adds by itself when the user moves off the end with `↓`
+     * or `Tab`. It goes away again, with an `onDeleteRows` that is provisional too, unless
+     * something is entered into it, and `onEdit` reports that. A host that saves on every change
+     * can wait for the edit.
+     *
+     * ```js
+     * onAddRows: (e) => { if (!e.provisional) save(); }
+     * onDeleteRows: (e) => { if (!e.provisional) save(); }
+     * ```
+     */
+    provisional?: boolean;
 }
 
 /** Rows are about to be deleted. Return `false` from `onDeleteRows` to cancel. */
 export interface DeleteRowsEvent<R = any> {
     rows: R[];
     rowKeys: string[];
+    /** `true` when the grid takes back a blank row it added itself. See `AddRowsEvent`. */
+    provisional?: boolean;
 }
 
 /** Columns are about to be added. Return `false` from `onAddColumns` to cancel. */

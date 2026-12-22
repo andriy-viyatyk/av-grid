@@ -35,6 +35,7 @@ import {
     writeCopiedCells,
 } from "../clipboardTable";
 import { recordsToCsv } from "../core/csv";
+import { isCommandKey } from "../core/keys";
 import { isChromeColumn } from "../gridUtils";
 import type { CellContext, Column } from "../types";
 import type { AVGridModel } from "./AVGridModel";
@@ -597,7 +598,7 @@ export class CopyPasteModel<R> {
      */
     private onContentKeyDown = (e: KeyboardEvent): void => {
         if (!this.enabled) return;
-        if (!e.ctrlKey || !e.shiftKey || e.code !== "KeyC") return;
+        if (!isCommandKey(e) || !e.shiftKey || e.code !== "KeyC") return;
         if (!this.model.models.focus.focus) return;
         e.preventDefault();
         void this.copySelection("copyWithHeaders");

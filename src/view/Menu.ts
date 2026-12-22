@@ -31,6 +31,7 @@
  * keyboard user reaches for.
  */
 
+import { isImeKey } from "../core/keys";
 import type { MenuItem, Point } from "../types";
 import { chevronRightIcon, checkIcon } from "./icons";
 import { Popover, type PopoverPlacement } from "./Popover";
@@ -80,6 +81,9 @@ export function showMenu(options: MenuOptions): Promise<MenuItem | undefined> {
     return new Menu(options).show();
 }
 
+/** Tells the item ids of several menus on one page apart. */
+let menuSeq = 0;
+
 export class Menu {
     private readonly options: MenuOptions;
     private readonly doc: Document;
@@ -90,6 +94,7 @@ export class Menu {
 
     private prepared: PreparedItem[] = [];
     private activeId?: string;
+    private readonly domId = `avg-menu-${++menuSeq}`;
     /** The open submenu, and the item it belongs to — one at a time, as in a native menu. */
     private submenu?: { item: MenuItem; menu: Menu };
     private submenuTimer?: number;
@@ -127,6 +132,12 @@ export class Menu {
         this.list = this.doc.createElement("div");
         this.list.className = "avg-menu-list";
         this.popover.content.appendChild(this.list);
+
+        // The menu is the element that has the focus, or the list beside the search box.
+        const menu = this.search ? this.list : this.popover.root;
+        menu.id = this.domId;
+        menu.setAttribute("role", "menu");
+        this.search?.setAttribute("aria-controls", this.domId);
 
         this.popover.root.addEventListener("keydown", this.onKeyDown);
         this.build();
@@ -167,6 +178,8 @@ export class Menu {
         this.closeSubmenu();
         this.list.textContent = "";
         this.prepared = [];
+        // The highlighted row went with the others, and Enter must not run what nobody can see.
+        this.setActive(undefined);
 
         const query = this.search?.value.trim().toLocaleLowerCase() ?? "";
         const hasIcon = this.options.items.some((i) => !i.invisible && Boolean(i.icon));
@@ -186,6 +199,7 @@ export class Menu {
             const id = item.id ?? `${index}:${item.label}`;
             const el = this.row(item, hasIcon);
             el.setAttribute("data-id", id);
+            el.id = `${this.domId}-${index}`;
             // Never on the first row: a separator above nothing is a line under the search box.
             if ((item.startGroup || pendingGroup) && this.prepared.length > 0) {
                 el.setAttribute("data-start-group", "");
@@ -213,7 +227,12 @@ export class Menu {
         const el = this.doc.createElement("div");
         el.className = "avg-menu-item";
         el.setAttribute("data-type", "menu-item");
-        if (item.disabled) el.setAttribute("data-disabled", "");
+        el.setAttribute("role", item.selected ? "menuitemcheckbox" : "menuitem");
+        if (item.selected) el.setAttribute("aria-checked", "true");
+        if (item.disabled) {
+            el.setAttribute("data-disabled", "");
+            el.setAttribute("aria-disabled", "true");
+        }
         if (item.minor) el.setAttribute("data-minor", "");
 
         if (hasIcon) {
@@ -237,6 +256,8 @@ export class Menu {
         }
 
         if (item.items?.length) {
+            el.setAttribute("aria-haspopup", "menu");
+            el.setAttribute("aria-expanded", "false");
             const chevron = this.doc.createElement("span");
             chevron.className = "avg-menu-chevron";
             chevron.innerHTML = chevronRightIcon;
@@ -304,9 +325,11 @@ export class Menu {
         menu.submenuOf = this;
         this.submenu = { item, menu };
         anchor.setAttribute("data-submenu-open", "");
+        anchor.setAttribute("aria-expanded", "true");
 
         menu.show().then((picked) => {
             anchor.removeAttribute("data-submenu-open");
+            anchor.setAttribute("aria-expanded", "false");
             if (this.submenu?.menu === menu) this.submenu = undefined;
             // A pick in a submenu closes the whole chain: the action has run, and leaving the
             // parent standing would invite a second one.
@@ -342,8 +365,10 @@ export class Menu {
             if (p.id === id) p.el.setAttribute("data-active", "");
         }
         this.activeId = id;
-        if (id === undefined) return;
         const active = this.prepared.find((p) => p.id === id);
+        const focused = this.search ?? this.popover.root;
+        if (active) focused.setAttribute("aria-activedescendant", active.el.id);
+        else focused.removeAttribute("aria-activedescendant");
         active?.el.scrollIntoView?.({ block: "nearest" });
     }
 
@@ -359,7 +384,7 @@ export class Menu {
 
     private onKeyDown = (e: KeyboardEvent): void => {
         // A submenu is open and has the focus; its own handler owns the keys.
-        if (this.submenu) return;
+        if (this.submenu || isImeKey(e)) return;
 
         const page = Math.max(
             1,

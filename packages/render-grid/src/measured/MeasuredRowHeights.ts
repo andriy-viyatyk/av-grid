@@ -164,6 +164,32 @@ export class MeasuredRowHeights {
         this.updaterFor(row)();
     }
 
+    /**
+     * Forget the heights from a row down, measured or on their way. They are kept by row index, so
+     * they belong to other rows once rows have been inserted, removed or reordered above.
+     */
+    invalidate(fromRow = 0): void {
+        if (this.isDisposed) return;
+        const from = Math.max(0, fromRow);
+        for (const [row, updater] of this.updaters) {
+            if (row < from) continue;
+            updater.cancel();
+            this.updaters.delete(row);
+        }
+        this.committed.length = Math.min(this.committed.length, from);
+        this.pending.length = Math.min(this.pending.length, from);
+        this.changes++;
+        this.geometry?.update({ fromRow: from });
+    }
+
+    /** Commit what has been measured now, without waiting for the rows to settle. */
+    commitPending(): void {
+        for (const [row, updater] of this.updaters) {
+            updater.cancel();
+            if (this.live) this.commit(row);
+        }
+    }
+
     dispose(): void {
         if (this.isDisposed) return;
         this.live = false;

@@ -337,6 +337,8 @@ export class AVGrid<R = any> {
             stickyLeft: this.model.data.lastIsStatusIndex + 1,
             stickyRight: this.model.data.stickyRightCount,
             onScrollChange: (scroll) => this.model.options.onScrollChange?.(scroll),
+            onCellAttached: this.model.models.editing.cellAttached,
+            onCellReleased: this.model.models.focus.releaseActiveCell,
         });
 
         this.syncCellBorders();

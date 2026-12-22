@@ -262,6 +262,7 @@ export class FilterBar<R = any> {
         // One listener for the whole bar, resolved by `data-action` — the same rule the grid
         // itself follows, and the reason a chip can be rebuilt without unbinding anything.
         this.element.addEventListener("click", this.onClick);
+        this.element.addEventListener("keydown", this.onKeyDown);
         this.subscription = this.model.events.onFiltersChanged.subscribe(this.refresh);
 
         this.refresh();
@@ -293,7 +294,7 @@ export class FilterBar<R = any> {
             // NUL-separated: a separator no column name or value can contain.
             const signature =
                 `${filter ? "a" : "i"}${pinnedKeys.has(key) ? "p" : ""}\0` +
-                `${text.name}\0${text.values}`;
+                `${text.name}\0${text.values}\0${text.title}`;
             let chip = this.chipElements.get(key);
             if (!chip || chip.getAttribute("data-signature") !== signature) {
                 chip = this.buildChip(key, filter, pinnedKeys.has(key), signature, text);
@@ -307,7 +308,20 @@ export class FilterBar<R = any> {
             if (!live.has(key)) this.chipElements.delete(key);
         }
 
+        // Putting a chip back takes the focus from it, and a rebuilt or removed one has lost it.
+        const focused = this.chips.contains(document.activeElement)
+            ? document.activeElement
+            : null;
+        const focusedChip = focused?.closest(".avg-filter-chip");
+        const at = focusedChip ? Array.from(this.chips.children).indexOf(focusedChip) : -1;
         this.chips.replaceChildren(...next);
+        if (focused && focusedChip) {
+            const key = focusedChip.getAttribute("data-column-key") ?? "";
+            this.focusChip(
+                this.chipElements.get(key) ?? next[Math.min(at, next.length - 1)],
+                focused.getAttribute("data-action") ?? "edit",
+            );
+        }
         // Hidden rather than empty: an empty bar is a strip of border and background that looks
         // like a rendering fault, and it would push the grid down for nothing.
         this.element.classList.toggle("avg-filter-bar-empty", !order.length);
@@ -331,6 +345,7 @@ export class FilterBar<R = any> {
         if (this.destroyed) return;
         this.destroyed = true;
         this.element.removeEventListener("click", this.onClick);
+        this.element.removeEventListener("keydown", this.onKeyDown);
         this.subscription.unsubscribe();
         // Only if it is ours: another bar, or the header funnel, may own the open popover.
         if (this.openKey && this.model.flags.filterPopover?.columnKey === this.openKey) {
@@ -367,6 +382,9 @@ export class FilterBar<R = any> {
         const body = document.createElement("span");
         body.className = "avg-filter-chip-body";
         body.setAttribute("data-action", "edit");
+        body.setAttribute("role", "button");
+        body.setAttribute("aria-haspopup", "dialog");
+        body.tabIndex = 0;
         body.title = text.title;
 
         const name = document.createElement("span");
@@ -400,14 +418,37 @@ export class FilterBar<R = any> {
         for (const [key, chip] of this.chipElements) {
             const open = key === this.openKey;
             chip.classList.toggle("avg-filter-chip-open", open);
+            chip.firstElementChild?.setAttribute("aria-expanded", String(open));
             const caret = chip.querySelector(".avg-filter-chip-caret");
             if (caret) caret.innerHTML = open ? chevronUpIcon : chevronDownIcon;
         }
     }
 
+    /**
+     * Focus a part of a chip: the body, or the ✕ if it was the ✕ that had the focus. With no chip
+     * left the focus goes to the grid, where the filter was.
+     */
+    private focusChip(chip: HTMLElement | undefined, action = "edit"): void {
+        const part =
+            chip?.querySelector<HTMLElement>(`[data-action="${action}"]`) ??
+            chip?.querySelector<HTMLElement>('[data-action="edit"]');
+        if (part) part.focus({ preventScroll: true });
+        else this.model.focusGrid();
+    }
+
     // =========================================================================================
     // Interaction
     // =========================================================================================
+
+    /** Enter and Space press a chip, as they press the ✕ beside it, which is a real button. */
+    private onKeyDown = (e: KeyboardEvent): void => {
+        if (e.key !== "Enter" && e.key !== " ") return;
+        const target = e.target as Element | null;
+        if (target?.getAttribute("data-action") !== "edit") return;
+        e.preventDefault();
+        const columnKey = target.closest(".avg-filter-chip")?.getAttribute("data-column-key");
+        if (columnKey) void this.edit(columnKey, target);
+    };
 
     private onClick = (e: MouseEvent): void => {
         const target = (e.target as Element | null)?.closest?.("[data-action]");
@@ -416,6 +457,8 @@ export class FilterBar<R = any> {
         const action = target.getAttribute("data-action");
         if (action === "clear-all") {
             this.model.models.filters.clearFilters();
+            // The button hides with the last filter, and takes the focus along.
+            if (document.activeElement === this.clearButton) this.model.focusGrid();
             return;
         }
 
@@ -459,6 +502,11 @@ export class FilterBar<R = any> {
             if (this.openKey === columnKey) {
                 this.openKey = undefined;
                 this.syncOpen();
+            }
+            // Applying a filter rebuilds the chip the popover would give the focus back to.
+            const { activeElement, body } = document;
+            if (!this.destroyed && (!activeElement || activeElement === body)) {
+                this.focusChip(this.chipElements.get(columnKey));
             }
         }
     }

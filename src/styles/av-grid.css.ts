@@ -1009,9 +1009,11 @@ export const css = `
     outline: none;
 }
 
+/* The highlighted row is the focus indicator of the list. */
 .avg-list-body {
     flex: 1 1 auto;
     min-height: 0;
+    outline: none;
 }
 
 /* The rows are engine-rendered, so the item rule has to cover both the pooled cells and the
@@ -1044,6 +1046,11 @@ export const css = `
     height: 24px;
     border-bottom: solid 1px var(--avg-border-color);
     color: var(--avg-text-muted);
+}
+
+.avg-list .avg-list-all:focus-visible {
+    outline: solid 1px var(--avg-accent);
+    outline-offset: -1px;
 }
 
 .avg-list-item:hover {
@@ -1332,6 +1339,16 @@ export const css = `
     padding: 1px 2px 1px 8px;
     cursor: pointer;
     user-select: none;
+    border-radius: 3px;
+}
+
+.avg-filter-chip .avg-filter-chip-body:focus {
+    outline: none;
+}
+
+.avg-filter-chip .avg-filter-chip-body:focus-visible {
+    outline: solid 1px var(--avg-accent);
+    outline-offset: -1px;
 }
 
 .avg-filter-chip-name {

@@ -459,6 +459,8 @@ export function renderDataCell<R>(
     el.setAttribute("aria-rowindex", String(dataRow + 2));
     el.setAttribute("aria-colindex", String(p.col + 1));
 
+    model.models.focus.nameActiveCell(el, dataRow, p.col);
+
     // --- content -----------------------------------------------------------
     // The tree column (task 59): the gutter is av-grid's and is synced in place; everything
     // below writes into the content host it returns instead of into the cell — the consumer's
@@ -486,15 +488,12 @@ export function renderDataCell<R>(
     if (isEditing) {
         const editor = editing.editorElement();
         if (editor) {
-            // Only when it is not already here: re-parenting an input is what would destroy
-            // the caret, the text selection and any IME composition in flight. A repaint of
-            // the editing cell — a hover, a selection change — must be free. On a tree cell the
-            // editor mounts over the content zone, so the gutter stays visible while typing.
+            // Only when it is not already here: a repaint of the editing cell — a hover, a
+            // selection change — must be free. On a tree cell the editor mounts over the content
+            // zone, so the gutter stays visible while typing.
             if (editor.parentElement !== target) {
-                editing.editorMoving();
                 setMode(target, "editor");
-                target.appendChild(editor);
-                editing.editorMounted();
+                editing.mountEditor(target);
             }
             applyCellStyle(el, p.style);
             return el;
@@ -602,6 +601,8 @@ export function renderFooterCell<R>(
     // data cell has.
     const editing = model.models.editing;
     if (editing.ownsCell(el)) editing.releaseCell();
+    // Fewer rows can put a footer where the focused cell was, in the same element.
+    model.models.focus.releaseActiveCell(el);
 
     const value = (row as any)[column.key];
     const rowKey = "avg-footer-" + footerIndex;

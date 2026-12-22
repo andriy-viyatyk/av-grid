@@ -51,6 +51,7 @@
  * and `VirtualList` delegates on its root as always.
  */
 
+import { isImeKey, isTabKey } from "../core/keys";
 import type { EditorContext, MountedCellEditor } from "../types";
 import { caretIndexAt } from "./CellInput";
 import { chevronDownIcon } from "./icons";
@@ -294,8 +295,7 @@ export function createCellSelect<R>(ctx: EditorContext<R>): MountedCellEditor {
     }
 
     function onKeyDown(e: KeyboardEvent): void {
-        // An IME owns every key until the composition ends — Enter there confirms a candidate.
-        if (e.isComposing || e.keyCode === 229) {
+        if (isImeKey(e)) {
             e.stopPropagation();
             return;
         }
@@ -332,8 +332,8 @@ export function createCellSelect<R>(ctx: EditorContext<R>): MountedCellEditor {
                 finish(decide("enter"));
                 return;
             case "Tab":
-                e.preventDefault();
-                finish(decide("tab"), e);
+                // The grid prevents it if it has a cell to move to — see `CellInput`.
+                if (isTabKey(e)) finish(decide("tab"), e);
                 return;
             case "Escape":
                 // Handled here, and prevented: inside a modal `<dialog>` the default action of
@@ -415,10 +415,11 @@ export function createCellSelect<R>(ctx: EditorContext<R>): MountedCellEditor {
                 console.warn("av-grid: column options failed to resolve:", e);
                 resolved = [];
             }
-            if (resolved instanceof Promise) {
+            // Asked for `then`, not for `Promise`: another window or library has its own class.
+            if (typeof (resolved as PromiseLike<unknown> | null)?.then === "function") {
                 // Empty until it arrives; the input stays live and the list fills underneath.
                 fill([], false);
-                void resolved.then(
+                void Promise.resolve(resolved).then(
                     (options) => fill(options, true),
                     (e) => {
                         console.warn("av-grid: column options failed to resolve:", e);

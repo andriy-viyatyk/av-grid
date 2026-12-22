@@ -101,6 +101,7 @@ av-grid/
         core/                    ← framework-free primitives replacing Persephone's React deps
             events.ts            ← typed event channel
             csv.ts               ← dependency-free CSV/TSV, lenient for files and strict for the clipboard
+            keys.ts              ← whose key it is: an input method's, the command modifier, a plain Tab
             utils.ts             ← the few helpers the grid actually uses
         react/                   ← the `av-grid/react` entry; imports the core by package name
             index.ts             ← the subpath's whole surface: two components, two prop types
@@ -119,7 +120,8 @@ Tests sit next to their subject as `*.test.ts`. The exception is `src/overlaps.t
 is two things at once (an edit, a cut or a paste in progress × new data, a throwing callback), and
 each scenario checks which row and column was written. Two more compare what is *kept* with what would
 be computed anew, after random changes: `rowLayout.test.ts` in the engine (row heights between
-frames) and `src/columnChanges.test.ts` (rows across a column change). Everything runs in the node environment except
+frames) and `src/columnChanges.test.ts` (rows across a column change). `src/keyboard.test.ts` is about
+the keys that are not the grid's, and about what a screen reader is told. Everything runs in the node environment except
 `RenderGrid.test.ts`, `AVGrid.test.ts`, `MeasuredRowGrid.test.ts` and
 `react/AVGridReact.test.tsx`, which need a DOM and opt into happy-dom with a per-file
 `// @vitest-environment happy-dom` docblock.

@@ -332,3 +332,46 @@ describe("disposal", () => {
         expect(grid.heights.heightOf(0)).toBeUndefined();
     });
 });
+
+describe("invalidate", () => {
+    it("measures the rows on screen again, and forgets the others", async () => {
+        const { grid, setRowContentHeight } = track(createGrid());
+        for (let row = 0; row < 1000; row++) setRowContentHeight(row, 20 + row);
+        grid.model.update({ all: true });
+        await settle();
+        expect(grid.heights.heightOf(0)).toBe(20);
+        expect(grid.heights.heightOf(3)).toBe(23);
+
+        // Row 1 is removed: what was row 2 is row 1 now.
+        for (let row = 1; row < 1000; row++) setRowContentHeight(row, 21 + row);
+        grid.invalidate(1);
+        expect(grid.heights.heightOf(0)).toBe(20);
+        // At once, not after the rows have settled.
+        expect(grid.heights.heightOf(1)).toBe(22);
+        expect(grid.heights.heightOf(3)).toBe(24);
+        await settle();
+        expect(grid.heights.heightOf(3)).toBe(24);
+    });
+
+    it("takes a row that is not on screen for unmeasured", async () => {
+        const { grid, setRowContentHeight } = track(createGrid());
+        for (let row = 0; row < 1000; row++) setRowContentHeight(row, 50);
+        grid.model.update({ all: true });
+        await settle();
+        grid.heights.setRowHeight(500, 90);
+        await settle();
+        expect(grid.heights.heightOf(500)).toBe(90);
+        grid.heights.setRowHeight(501, 90);
+        grid.invalidate();
+        await settle();
+        expect(grid.heights.heightOf(500)).toBeUndefined();
+        // A measurement that was on its way belonged to the row that was there.
+        expect(grid.heights.heightOf(501)).toBeUndefined();
+    });
+
+    it("does nothing after destroy", () => {
+        const { grid } = createGrid();
+        grid.destroy();
+        expect(() => grid.invalidate()).not.toThrow();
+    });
+});

@@ -565,3 +565,70 @@ describe("Popover.onOpenChange", () => {
         }
     });
 });
+
+describe("whose focus it is", () => {
+    const button = (): HTMLButtonElement => document.body.appendChild(document.createElement("button"));
+
+    it("does not take the focus back from where the page has put it", () => {
+        const [before, after] = [button(), button()];
+        before.focus();
+        const popover = make({ anchor: before });
+        void popover.show();
+        after.focus();
+        popover.close();
+        expect(document.activeElement).toBe(after);
+    });
+
+    it("gives it back to where the popover that opened it had it from", () => {
+        const start = button();
+        start.focus();
+        const menu = make({ anchor: start });
+        void menu.show();
+        const second = make({ anchor: { x: 0, y: 0 } });
+        void second.show();
+        menu.close();
+        expect(second.root.contains(document.activeElement)).toBe(true);
+        second.close();
+        expect(document.activeElement).toBe(start);
+    });
+
+    it("leaves Escape to an input method", () => {
+        const popover = make({ anchor: button() });
+        void popover.show();
+        const composing = { key: "Escape", bubbles: true, cancelable: true, isComposing: true };
+        const e = new KeyboardEvent("keydown", composing);
+        popover.root.dispatchEvent(e);
+        expect(popover.isOpen).toBe(true);
+        expect(e.defaultPrevented).toBe(false);
+    });
+});
+
+describe("an anchor that comes and goes", () => {
+    it("stays where it was while the anchor is out of the document", () => {
+        const anchor = anchorAt(300, 40);
+        const popover = sized(make({ anchor }), 200, 100);
+        void popover.show();
+        const left = popover.root.style.left;
+        anchor.remove();
+        anchor.getBoundingClientRect = () => rect(0, 0, 0, 0);
+        popover.reposition();
+        expect(popover.root.style.left).toBe(left);
+    });
+
+    it("follows the element that stands for the anchor now", () => {
+        const [first, second] = [anchorAt(300, 40), anchorAt(100, 40)];
+        let current: Element | undefined = first;
+        const popover = sized(make({ anchor: first, currentAnchor: () => current }), 200, 100);
+        void popover.show();
+        expect(popover.root.style.left).toBe("300px");
+        current = undefined;
+        popover.reposition();
+        expect(popover.root.style.left).toBe("300px");
+        current = second;
+        popover.reposition();
+        expect(popover.root.style.left).toBe("100px");
+        // And it is this one now that a press does not close it from.
+        second.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+        expect(popover.isOpen).toBe(true);
+    });
+});

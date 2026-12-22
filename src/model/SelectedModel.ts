@@ -68,7 +68,7 @@ export class SelectedModel<R> {
 
     isSelected = (rowKey: string): boolean => this._selected.has(rowKey);
 
-    /** The selected keys, as a plain array. Ordered by the rows' display order. */
+    /** The selected keys, in the order they were selected. `getSelectedRows` has display order. */
     getSelectedKeys(): string[] {
         return [...this._selected];
     }

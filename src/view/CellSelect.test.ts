@@ -668,6 +668,15 @@ describe("options from a promise", () => {
         expect(active()).toBe("open");
     });
 
+    it("takes any promise, not only one of this window's class", async () => {
+        const thenable = {
+            then: (resolve: (v: any[]) => void) => void Promise.resolve(["a", "b"]).then(resolve),
+        };
+        await open({ column: { key: "status", options: () => thenable } as any });
+        await settle();
+        expect(labels()).toEqual(["open", "a", "b"]);
+    });
+
     it("lets the user type while pending, and narrows what arrives to the text", async () => {
         const d = deferred();
         await open({ column: { key: "status", options: () => d.promise } as any });
