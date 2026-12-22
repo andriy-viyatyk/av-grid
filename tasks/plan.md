@@ -42,6 +42,7 @@ still binds is in [`docs/decisions.md`](../docs/decisions.md): read its section 
 | 84 | Code review 2026-12-22, step 7: the API for consumers. `onDataChange`, the column layout as data, access by key, `getCellAt`, `menuIcons`, `followTail`, and a filter that outlives its column | ✅ Implemented — for 2.16.0 |
 | 85 | Code review 2026-12-22, step 5: documents and package. Every document against the code, a changelog, the decisions in one place, `applyCellStyle`, and types that resolve in Node | ✅ Implemented — for 2.16.0 |
 | 86 | The last look at the data half before the release: the grid's own inserts and deletes move no other row, `onDataChange` says what the data holds, and `rowKey` is the key of the moment | ✅ Implemented — for 2.16.0 |
+| 87 | The last look at the view, the engine and the package before the release: typing on a cell that is not on screen, `invalidate` and the reader, pinned columns, `growToHeight` with a scrollbar, hidden cells | ✅ Implemented — for 2.16.0 |
 
 ## Task 77 — the engine as its own package
 
@@ -561,6 +562,44 @@ rows, the focus and the written cells are compared with what the step was asked 
 **Not done:** positions of deleted rows and columns in the event. A host that wants them back in place needs a
 copy of its rows, and the documents say so.
 
+## Task 87 — the last look at the view, the engine and the package before the release
+
+The same second reading for what is on screen. Half of it was as old as 2.15.1, and the rest was two of the steps
+together: a focus that stays in the grid (83) let more keys through to an edit without an editor.
+
+| Part | What it is now |
+|---|---|
+| `EditingModel.showEditor`, `takeKey` | A key that opens an edit has the editor drawn before it returns, in view and with the focus. A key that comes for an edit without an editor, after `startEdit()` or a press, does the same and is given to the editor as a copy; unless that is prevented, the browser types it there. Without a layout the value itself takes the letters |
+| `EditingModel.onViewportScrolled` | Asks whether the cell has an element, so a column that is scrolled away counts too. The text of an edit that ends here is kept for the next letter, while the cell is out of view |
+| `EditingModel.ownsCell` | Knows the cell the editor waits for as well. Painted as another row before it was on screen, by a second `setRows()` in the same frame, it took the editor to that row |
+| `RenderGrid.flush`, `revealCell`, `scrollNow` | What a drag of the scrollbar did already, for the layers over the engine: recompute, scroll and paint before the call returns |
+| `RenderGrid.hideCell`, `showCell` | A cell of `keepCellsAttached` may be taken from the pool, dropped and hidden again before a paint. `!important` tells the grid's `none` from a renderer's. A renderer's new `display` stands, a cell the pool refuses is shown again, and so are the hidden ones after the option is switched off |
+| `RenderGrid.applyStaticStyles` | The six bands left and right are at the top of their line. On the baseline the shorter one hung lower, the content was 3 px higher than the engine knew, and a tall `line-height` of the page moved the header of the pinned columns |
+| `RenderGrid.growTo` | The root of a grid that grows is larger than its viewport by the scrollbar. Measured, because the cap is any CSS length |
+| `RenderGrid.onScroll`, `showStrip` | The thumb moves also when nothing has to be painted. A scrollbar that appears again is asked where it is: while it was away it could not be moved |
+| `MeasuredRowHeights.invalidate`, `MeasuredRowGrid.invalidate` | The old heights stay as estimates and move with their rows. The view goes to the row it was at, and everything is painted, measured and painted again in the call |
+| `Tail.settle` | A list emptied while it was hidden comes back at 0 without a scroll event. It took that for a scroll of the user, and stayed blank |
+| `FocusModel.moveByKey` | The browser's focus goes back to the root from a link in a cell, unless the host has put it elsewhere |
+| `activeElementOf` | Who has the focus, asked of the root the grid is in. In a shadow root the document names its host, and an editor was never seen to have it |
+| `refuseNullRow` | `rows`, `footerRows` and `addRows()` |
+| Gone | `GridInteractions.owner`, `SelectedModel.setRowSelected`, `AVGridModel.rowKeyAt` |
+
+**Verified:** typecheck, the full suite, the build. In headless Edge, with real keys and wheel:
+
+- 1,440 combinations of pinned columns, header groups, footer, size, zoom and page font: every row and band in its
+  place, where 2.15.1 had about half of them wrong by 1 to 20 px.
+- 540 combinations of `growToHeight` and `growToWidth`: nothing covered, no scrollbar for nothing, and without a
+  scrollbar on the other axis the same boxes to the pixel. Only the 3 px that a grid with right-pinned columns could
+  be scrolled for nothing are gone.
+- 40 ways of typing at a cell in view, out of view, under the header, in a grid without a size, slowly and in one
+  burst, also with an input method and with a wheel that is still turning. In view all is as in 2.15.1.
+- Random drawing: 40 seeds of 130 rounds and 20 at a device scale of 1.25, no wrong state. Random lists with measured
+  heights, `keepCellsAttached` and `followTail`: no gap, no blank row, no wrong height.
+
+**Not done:** `create()` with 100,000 rows and text keys takes 4 to 8 ms more than in 2.15.1. That is one `Set` of
+all keys, which is the check for repeated ones, and no cheaper way to ask was found. A `growToWidth` in pixels in a
+block that is wider: the scrollbars are at the edges of the root, not of the viewport. It was so before.
+
 ## Decision log
 
 | Decision | Why | Cost / notes |
@@ -691,6 +730,13 @@ copy of its rows, and the documents say so.
 | 86.2 — a paste whose selected cell goes while the grid grows writes nothing | The rows that were added for it are not what the user pointed at | They stay, and are reported |
 | 86.3 — `rowKey` is the key of the moment, in `onDataChange` too | A host that goes through the edits in order finds every row | 2.15.1 did so in `onEdit` |
 | 86.4 — a repeated `id` is looked for when that column is written | Until the next `setRows()` one checkbox would check two rows | A row that was checked under the plain `id` is not checked any more, as after `setRows()` |
+| 87.1 — a key paints at once, instead of waiting in a list for the editor | The browser types into what has the focus when the key is over, with its own undo, `maxlength` and input method. A list would have to imitate all that | One paint per edit that is opened by key |
+| 87.2 — a key for an edit without an editor is given to it as a copy of the event | An editor's own rules for `Enter`, `Tab` and letters stay in the editor | The original goes no further, so the page hears one key |
+| 87.3 — an edit that a scroll has ended goes on with the next letter, only while its cell is out of view | A trackpad scrolls on for a second. Once the cell can be seen it is not being edited, and typing replaces as ever | The value is reported in between, as it was |
+| 87.4 — `startEdit()` scrolls as well | An editor that nobody can see is of no use, and the next key would bring it into view anyway | After the task that calls it, so a host may add the row first |
+| 87.5 — `fromRow` says where, the number of rows says how many | A second argument would be exact for a log that trims and appends in one go. Two calls are, too | Left out, the row number stays |
+| 87.6 — a list at its top stays at its top | Who is at the top wants to see what is inserted there | — |
+| 87.7 — `undefined` among the rows is still an empty row | A host may load a page of rows later and leave holes until then | `null` never worked |
 
 ## Open questions carried forward
 

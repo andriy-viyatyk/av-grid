@@ -76,6 +76,14 @@ An editable boolean cell carries a checkbox that toggles on the first click, and
 toggles** — the cell around it just selects. Tab and the vertical arrows commit and move on; the
 horizontal ones stay with the caret.
 
+**A key that opens an editor has it on screen, with the focus, before the next key.** An editor used to
+come with the next frame, and not at all for a cell that was scrolled away: a letter that arrived before
+it ended the edit and began another one, and only the last letter was left. `EditingModel.showEditor` has the
+engine scroll and paint at once, and a key for an edit that was opened in another way is handed to its
+editor (`takeKey`). A wheel that is still turning may take the cell away again in the middle of a word. The
+edit is committed then, as it always was, and the next letter brings the cell back and goes on with the
+word.
+
 The row that ArrowDown adds off the bottom is taken back if the focus leaves it without anyone
 typing in it, so holding the key to read the end of a grid does not leave a blank row behind.
 
@@ -678,7 +686,8 @@ cell is still an (un-hidden, repositioned) child of its region that no `syncRegi
 evict — stale rows on screen for the life of the grid. So `recycle` is wrapped in a **loan
 ledger**: everything the pool hands out since the last paint is recorded, and at the end of
 `paint()` anything the painted info did not claim is re-parked. The same ledger reclaims a cell a
-renderer takes with `recycle()` and then drops. Cost: one `Set` insert per recycled cell per
+renderer takes with `recycle()` and then drops. Such a cell is hidden for the second time without having
+been shown in between, so what it gets back is the `display` from before the first. Cost: one `Set` insert per recycled cell per
 recompute, measured at nothing — the gate below ran on this code.
 
 ---
@@ -813,6 +822,11 @@ only at construction, and `AVGrid.setOptions` hands them on: with `growToHeight:
 measures its host again, without itself in it, and fills it or falls back to 400 px as at `create()`. A host whose layout changes after the grid exists — an autocomplete popup that resizes
 as its filtered list grows, a panel the user drags — gets a shell that follows.
 
+**A grid that grows makes room for the scrollbar.** The viewport is as large as its content then, so a
+horizontal scrollbar would lie over the last row, and its 15 px would need a vertical one that has nothing
+to scroll. The root is higher than the viewport by the scrollbar instead, within the cap; `growToWidth` does
+the same for a vertical one. Without that scrollbar the grid has the size of its content, as before.
+
 The change reaches the geometry, not only the styles: a grid capped at 100px showing 5 rows,
 re-capped to 360px, shows **16**. It reuses the constructor's own style pass rather than restating
 what the fields mean, so the two paths cannot drift, and every write skips a value that has not
@@ -869,6 +883,10 @@ change at any time, so it is asked for every row that has not been measured.
   and commits **280**, matching its laid-out height. A layer that tied its bookkeeping to
   detachment would have left it at 72 or collapsed it to 0.
 
+- **Rows that come and go above do not move the reader.** `invalidate(fromRow)` keeps the old heights as
+  estimates, moved with their rows, and puts the row at the top of the view back where it was before
+  anything is drawn. Removing the first of 500 rows with the view at row 151 leaves entry 151 there, with no
+  frame that shows another one, and every row on screen has its own height when the call returns.
 - **`followTail: true` keeps the end in view**, for a log or a chat. The view is moved in the recompute
   that finds the new end, before anything is drawn, so no frame shows the old end or a gap: 0 of 60
   frames with a row every third one, 0 of 20 after 100 rows at once, 0 of 60 with the last row growing.

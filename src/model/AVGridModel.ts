@@ -183,11 +183,6 @@ export class AVGridModel<R = any> extends Model<AVGridState<R>> {
     gridRowToDataRow = (gridRow: number): number => gridRow - 1;
     dataRowToGridRow = (dataRow: number): number => dataRow + 1;
 
-    rowKeyAt = (dataRow: number): string => {
-        const row = this.data.rows[dataRow];
-        return row === undefined ? "" : this.options.getRowKey(row);
-    };
-
     /** The context object handed to `render`, `onCellClass` and the cell callbacks. */
     cellContext = (dataRow: number, colIndex: number): CellContext<R> | undefined => {
         const row = this.data.rows[dataRow];

@@ -750,6 +750,97 @@ describe("keepCellsAttached", () => {
         expect(grid.stats.pool.released).toBeGreaterThan(0);
     });
 
+    describe("a cell taken from the pool in one layout and not wanted in the next", () => {
+        const scroll = (grid: RenderGrid, y: number) => {
+            grid.container.scrollTop = y;
+            grid.container.dispatchEvent(new Event("scroll"));
+        };
+
+        /**
+         * Two layouts in most frames, and one in the others, which gets what the frame before it has
+         * dropped. Every cell that stands for a coordinate has to be seen.
+         */
+        async function hiddenAfter(style: (el: HTMLElement, p: RenderCellParams) => void) {
+            const { grid } = track(
+                createGrid({
+                    keepCellsAttached: true,
+                    columnCount: 1,
+                    renderCell: (p) => {
+                        const el =
+                            p.previous ?? p.recycle?.() ?? document.createElement("div");
+                        style(el, p);
+                        el.setAttribute("data-row", String(p.row));
+                        return el;
+                    },
+                }),
+            );
+            const hidden: string[] = [];
+            for (let i = 0; i < 12; i++) {
+                if (i % 3) scroll(grid, (i * 337) % 6000);
+                scroll(grid, (i * 911) % 6000);
+                await nextFrame();
+                const { visible } = grid.model.renderInfo.current;
+                for (let row = visible.top; row <= visible.bottom; row++) {
+                    const el = grid.area.querySelector<HTMLElement>(`[data-row="${row}"]`)!;
+                    if (el.style.display === "none" || el.hasAttribute("data-avg-pooled")) {
+                        hidden.push(`${i}:${row}`);
+                    }
+                }
+            }
+            return { grid, hidden };
+        }
+
+        it("shows again, when its renderer does not write `display`", async () => {
+            const { hidden } = await hiddenAfter((el, p) => applyCellStyle(el, p.style));
+            expect(hidden).toEqual([]);
+        });
+
+        it("shows again as the renderer wants it, when it does", async () => {
+            const { grid, hidden } = await hiddenAfter((el, p) => {
+                applyCellStyle(el, p.style);
+                el.style.display = p.row % 2 ? "flex" : "grid";
+            });
+            expect(hidden).toEqual([]);
+            // The one written for this row, not the one the element was hidden with.
+            for (const el of grid.area.querySelectorAll<HTMLElement>("[data-row]")) {
+                expect(el.style.display).toBe(
+                    Number(el.getAttribute("data-row")) % 2 ? "flex" : "grid",
+                );
+            }
+        });
+    });
+
+    it("shows the cells it has hidden after the option is switched off", async () => {
+        const { grid } = track(createGrid({ keepCellsAttached: true }));
+        for (const y of [2000, 0, 2000]) {
+            grid.container.scrollTop = y;
+            grid.container.dispatchEvent(new Event("scroll"));
+            await nextFrame();
+        }
+        grid.setOptions({ keepCellsAttached: false });
+        for (const y of [0, 2000]) {
+            grid.container.scrollTop = y;
+            grid.container.dispatchEvent(new Event("scroll"));
+            await nextFrame();
+            for (const el of grid.area.querySelectorAll<HTMLElement>("[data-row]")) {
+                expect(el.style.display).not.toBe("none");
+                expect(el.hasAttribute("data-avg-pooled")).toBe(false);
+            }
+        }
+    });
+
+    it("gives back a cell the pool has no room for as it was", async () => {
+        const { grid } = track(createGrid({ keepCellsAttached: true }));
+        (grid.pool as unknown as { maxSize: number }).maxSize = 0;
+        const first = grid.area.querySelector('[data-row="0"]') as HTMLElement;
+        grid.container.scrollTop = 2000;
+        grid.container.dispatchEvent(new Event("scroll"));
+        await nextFrame();
+        expect(first.isConnected).toBe(false);
+        expect(first.style.display).toBe("");
+        expect(first.hasAttribute("data-avg-pooled")).toBe(false);
+    });
+
     it("leaves the default path detaching, exactly as before", async () => {
         const { grid } = track(createGrid());
         const first = grid.area.querySelector('[data-row="0"]') as HTMLElement;
@@ -873,17 +964,61 @@ describe("own scrollbars", () => {
 
         // `scrollToRow`, a queued scroll flushed after a paint, the repair of a position the
         // browser discarded: all of them write the container, because that is where the model
-        // has always written. The thumb follows from the paint rather than from each caller.
+        // has always written. The thumb follows from its scroll event rather than from each caller.
         grid.container.scrollTop = 140;
         grid.container.dispatchEvent(new Event("scroll"));
-        await nextFrame();
-        // One frame behind the rows, on purpose: writing `scrollTop` forces a layout, and doing
-        // it inside the paint - which has just dirtied two million-pixel-tall boxes - measured
-        // five times the paint cost on the gate. A thumb a frame late is not visible; a paint
-        // five times slower is.
+        // With the next frame and not at once: writing `scrollTop` forces a layout, and doing it
+        // behind a paint - which has just dirtied two million-pixel-tall boxes - measured five
+        // times the paint cost on the gate.
         expect(y!.scrollTop).toBe(0);
         await nextFrame();
         expect(y!.scrollTop).toBe(140);
+    });
+
+    it("moves the thumb for a scroll that brings nothing new into view", async () => {
+        const { grid } = track(createGrid({ rowCount: 11, whiteSpaceY: 0 }));
+        const { y } = stripsOf(grid);
+        const { paints } = grid.stats;
+
+        for (const top of [3, 6]) {
+            grid.container.scrollTop = top;
+            grid.container.dispatchEvent(new Event("scroll"));
+            await nextFrame();
+            await nextFrame();
+            expect(y!.scrollTop).toBe(top);
+        }
+        expect(grid.stats.paints).toBe(paints);
+    });
+
+    it("takes the thumb along when the scrollbar has been away", async () => {
+        let rowCount = 100;
+        const { grid } = track(createGrid({ rowCount: () => rowCount }));
+        const { y } = stripsOf(grid);
+        // As in a browser: what is not displayed cannot be scrolled, and comes back where it was.
+        let top = 0;
+        Object.defineProperty(y!, "scrollTop", {
+            configurable: true,
+            get: () => (y!.style.display === "none" ? 0 : top),
+            set: (value: number) => {
+                if (y!.style.display !== "none") top = value;
+            },
+        });
+        const frames = async () => {
+            for (let i = 0; i < 3; i++) await nextFrame();
+        };
+        grid.container.scrollTop = 140;
+        grid.container.dispatchEvent(new Event("scroll"));
+        await frames();
+        expect(y!.scrollTop).toBe(140);
+
+        for (const count of [2, 100]) {
+            rowCount = count;
+            grid.model.update({});
+            await frames();
+        }
+        expect(grid.model.offset.y).toBe(0);
+        expect(y!.style.display).toBe("block");
+        expect(y!.scrollTop).toBe(0);
     });
 
     it("hears a drag that begins in the frame the thumb was put somewhere", async () => {
@@ -1236,5 +1371,153 @@ describe("applyCellStyle", () => {
         const written = vi.spyOn(el.style, "top", "set");
         applyCellStyle(el, at(200, 40));
         expect(written).not.toHaveBeenCalled();
+    });
+});
+
+describe("the bands left and right", () => {
+    it("are at the top of their line, whatever the height of the one beside them", () => {
+        const { grid } = track(
+            createGrid({ stickyTop: 1, stickyBottom: 1, stickyLeft: 1, stickyRight: 1 }),
+        );
+        for (const band of [
+            "left",
+            "right",
+            "top-left",
+            "top-right",
+            "bottom-left",
+            "bottom-right",
+        ]) {
+            const el = grid.root.querySelector<HTMLElement>(
+                `[data-type="render-grid-sticky-${band}"]`,
+            )!;
+            expect(el.style.getPropertyValue("vertical-align")).toBe("top");
+        }
+    });
+});
+
+/** The heights are what a browser would answer; whether it looks right is a question for one. */
+describe("a root that grows with its content", () => {
+    const BAR = 15;
+
+    /** 5 rows of 20 px, and columns of `columnWidth` in 500 px. */
+    async function grown(columnWidth: number, cap: number, rowCount = 5) {
+        const { grid } = track(
+            createGrid({
+                rowCount,
+                columnCount: 8,
+                columnWidth,
+                whiteSpaceX: 0,
+                whiteSpaceY: 0,
+                height: undefined,
+                growToHeight: `${cap}px`,
+            }),
+        );
+        const { root, container, area } = grid;
+        const viewport = () => {
+            const max = container.style.maxHeight.includes("calc") ? cap - BAR : cap;
+            return Math.min(parseFloat(area.style.height), max);
+        };
+        const margin = () => parseFloat(container.style.marginBottom) || 0;
+        Object.defineProperty(container, "offsetHeight", { configurable: true, get: viewport });
+        Object.defineProperty(root, "offsetHeight", {
+            configurable: true,
+            get: () => Math.min(viewport() + margin(), cap),
+        });
+        (grid as unknown as { barSize: number }).barSize = BAR;
+        for (let i = 0; i < 3; i++) {
+            grid.model.checkSize();
+            grid.model.update({ all: true });
+            await nextFrame();
+        }
+        const strip = (axis: string) =>
+            root.querySelector<HTMLElement>(`[data-type="render-grid-scrollbar-${axis}"]`)!.style
+                .display !== "none";
+        return {
+            grid,
+            root: root.offsetHeight,
+            viewport: viewport(),
+            margin: container.style.marginBottom,
+            x: strip("x"),
+            y: strip("y"),
+        };
+    }
+
+    it("grows by the horizontal scrollbar as well, and has no vertical one for it", async () => {
+        const g = await grown(130, 300);
+        expect(g).toMatchObject({ root: 100 + BAR, viewport: 100, x: true, y: false });
+    });
+
+    it("keeps the scrollbar within the cap, and scrolls to the last row above it", async () => {
+        const g = await grown(130, 300, 50);
+        expect(g).toMatchObject({ root: 300, viewport: 300 - BAR, x: true, y: true });
+    });
+
+    it("is what it was without a horizontal scrollbar", async () => {
+        expect(await grown(60, 300)).toMatchObject({ root: 100, margin: "", x: false, y: false });
+        expect(await grown(60, 300, 50)).toMatchObject({ root: 300, margin: "", x: false, y: true });
+    });
+
+    it("gives the room back when the columns fit again", async () => {
+        const { grid } = await grown(130, 300);
+        grid.setOptions({ columnWidth: 60 });
+        await nextFrame();
+        expect(grid.container.style.marginBottom).toBe("");
+        expect(grid.container.style.maxHeight).toBe("300px");
+    });
+});
+
+describe("drawing at once", () => {
+    it("flush() paints what is marked and what it is given", () => {
+        const { grid, calls } = track(createGrid());
+        calls.length = 0;
+        const { paints } = grid.stats;
+        grid.model.update({ cells: [{ row: 1, col: 1 }] });
+        grid.flush({ cells: [{ row: 2, col: 2 }] });
+        expect(calls).toEqual([
+            { row: 1, col: 1 },
+            { row: 2, col: 2 },
+        ]);
+        expect(grid.stats.paints).toBe(paints + 1);
+    });
+
+    it("revealCell() has the cell in the document when it returns", () => {
+        const { grid } = track(createGrid());
+        expect(grid.root.querySelector('[data-row="500"]')).toBeNull();
+        grid.revealCell(500, 9);
+        expect(grid.root.querySelector('[data-row="500"][data-col="9"]')).not.toBeNull();
+        expect(grid.container.scrollTop).toBe(501 * 20 - 200);
+        expect(grid.container.scrollLeft).toBe(500);
+        expect(grid.model.offset).toEqual({ x: 500, y: 501 * 20 - 200 });
+    });
+
+    it("revealCell() does not move a cell that can be seen, the last row included", () => {
+        const { grid } = track(createGrid());
+        const end = 1000 * 20 - 200; // the room after the last row is not in view
+        grid.container.scrollTop = end;
+        grid.container.dispatchEvent(new Event("scroll"));
+        grid.revealCell(999, 0);
+        expect(grid.container.scrollTop).toBe(end);
+        grid.revealCell(995, 2);
+        expect(grid.container.scrollTop).toBe(end);
+    });
+
+    it("revealCell() brings a cell out from under the header and the pinned column", () => {
+        const { grid } = track(createGrid({ stickyTop: 1, stickyLeft: 1 }));
+        grid.container.scrollTop = 200;
+        grid.container.scrollLeft = 150;
+        grid.container.dispatchEvent(new Event("scroll"));
+        grid.revealCell(10, 2); // drawn, and covered by both
+        expect(grid.container.scrollTop).toBe(180);
+        expect(grid.container.scrollLeft).toBe(100);
+    });
+
+    it("does nothing after destroy", () => {
+        const { grid } = createGrid();
+        grid.destroy();
+        expect(() => {
+            grid.flush();
+            grid.revealCell(1, 1);
+            grid.scrollNow(0, 10);
+        }).not.toThrow();
     });
 });

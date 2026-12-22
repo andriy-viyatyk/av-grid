@@ -59,3 +59,12 @@ export const memorize = <F extends (...args: never[]) => unknown>(
 
     return func;
 };
+
+/**
+ * The element with the focus, seen from this one. Not `document.activeElement`: for a grid in a shadow
+ * root that is the host of the root, whatever has the focus inside.
+ */
+export function activeElementOf(element: Element): Element | null {
+    const root = element.getRootNode() as Partial<DocumentOrShadowRoot>;
+    return root.activeElement ?? null;
+}

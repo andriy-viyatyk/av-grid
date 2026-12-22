@@ -28,7 +28,13 @@
  */
 
 import { CellPool } from "./CellPool";
-import { whiteSpace } from "./renderInfo";
+import {
+    calcScrollOffsetX,
+    calcScrollOffsetY,
+    isColumnInView,
+    isRowInView,
+    whiteSpace,
+} from "./renderInfo";
 import {
     RenderGridModel,
     type RenderGridOptions,
@@ -38,6 +44,7 @@ import type {
     CellReuseKey,
     RenderedCell,
     RenderInputPrepared,
+    RerenderInfo,
 } from "./types";
 import type { Unsubscribe } from "../core/observable";
 
@@ -168,6 +175,11 @@ function setStyle(el: HTMLElement, prop: string, value: string): void {
     }
 }
 
+/** Is this cell hidden by the grid, and not by its renderer? See `RenderGrid.hideCell`. */
+function hiddenByGrid({ style }: HTMLElement): boolean {
+    return style.display === "none" && style.getPropertyPriority("display") === "important";
+}
+
 function div(dataType: string, className?: string): HTMLDivElement {
     const el = document.createElement("div");
     el.setAttribute("data-type", dataType);
@@ -202,9 +214,9 @@ const INLINE_FLEX_REGIONS: ReadonlySet<RegionKey> = new Set<RegionKey>([
 export interface RenderGridStats {
     paints: number;
     /**
-     * Of those paints, how many ran synchronously from a scroll handler rather than from the
-     * scheduler — i.e. how many were driven by a drag of the grid's own scrollbar, which paints
-     * inside the event so the offset and the cells cannot end up a frame apart.
+     * Of those paints, how many ran at once rather than from the scheduler: a drag of the grid's own
+     * scrollbar, which paints inside the event so the offset and the cells cannot end up a frame
+     * apart, and `flush()`, `revealCell()` and `scrollNow()`.
      */
     syncPaints: number;
     cellsAppended: number;
@@ -267,7 +279,7 @@ export class RenderGrid {
      * band and the pinned columns.
      *
      * `growToHeight` / `growToWidth` are supported: the viewport sizes itself to its content
-     * there, so it is not narrowed to make room and the strip overlays its edge instead.
+     * there, and the root is larger than the viewport by the strip. See `growTo`.
      */
     private readonly stripY: HTMLDivElement;
     private readonly stripX: HTMLDivElement;
@@ -278,6 +290,8 @@ export class RenderGrid {
     /** The thickness each axis currently reserves — 0 when that strip is not shown. */
     private barW = 0;
     private barH = 0;
+    /** What `growTo` has written last. */
+    private grown: { width?: string; height?: string } = {};
     /**
      * Where this class has just put the strips, as they report it, so the scroll event that write
      * causes is not read back as a gesture. The echo arrives with the next frame's scroll
@@ -304,11 +318,11 @@ export class RenderGrid {
 
     /**
      * The inline `display` an evicted cell had before it was hidden, so admission can put back
-     * exactly what the renderer set rather than guessing at `""`. Only used when
-     * `keepCellsAttached` is on. A `WeakMap` rather than an expando so a cell the grid forgets
-     * about is collectable.
+     * exactly what the renderer set rather than guessing at `""`. See `hideCell`. Made by the first
+     * cell that is hidden, so a grid without `keepCellsAttached` has none. A `WeakMap` rather than an
+     * expando so a cell the grid forgets about is collectable.
      */
-    private readonly hiddenDisplay = new WeakMap<HTMLElement, string>();
+    private hiddenDisplay?: WeakMap<HTMLElement, string>;
 
     /**
      * Cells the pool has handed to `renderCell` since the last paint.
@@ -575,6 +589,49 @@ export class RenderGrid {
         }
     }
 
+    /**
+     * Draw now what is marked for the next frame, and what is named here.
+     *
+     * For a layer over the engine that has to have the elements in its hands before it goes on. It
+     * costs a paint and usually a layout, which `model.update()` shares with everything else that
+     * changes in the frame.
+     */
+    flush(rerender?: RerenderInfo): void {
+        if (this.destroyed) return;
+        this.model.update({ ...rerender, force: true });
+        this.paintNow();
+    }
+
+    /**
+     * Bring a cell into view and draw it, before this returns: a cell that is about to be typed into.
+     * `model.scrollTo()` does it with the next frame, which is what a key that only moves needs.
+     *
+     * A cell that is in view already is not moved, the last row included.
+     */
+    revealCell(row: number, col: number): void {
+        if (this.destroyed) return;
+        const { container } = this;
+        const { x: seenX, y: seenY } = this.model.offset;
+        // The container may be ahead of the model, by a scroll whose event has not come yet.
+        if (container.scrollLeft !== seenX || container.scrollTop !== seenY) this.model.onScroll();
+        this.flush();
+
+        const { offset } = this.model;
+        const info = this.model.renderInfo.current;
+        const x = isColumnInView(col, info, offset) ? offset.x : calcScrollOffsetX(col, info, offset).x;
+        const y = isRowInView(row, info, offset) ? offset.y : calcScrollOffsetY(row, info, offset).y;
+        if (x !== offset.x || y !== offset.y) this.scrollNow(x, y);
+    }
+
+    /** Put the content at an offset and draw what belongs there, all in this task. */
+    scrollNow(x: number, y: number): void {
+        if (this.destroyed) return;
+        this.container.scrollTop = y;
+        this.container.scrollLeft = x;
+        this.model.onScroll();
+        this.paintNow();
+    }
+
     destroy(): void {
         if (this.destroyed) return;
         this.destroyed = true;
@@ -679,14 +736,11 @@ export class RenderGrid {
         // The echo of `writeStrips`. Only where it has put them: a drag that begins in the same frame
         // is the user's, and has to be able to get away from a view that follows its end.
         if (this.writtenStrips?.x === x && this.writtenStrips.y === y) return;
-        this.container.scrollTop = y;
-        this.container.scrollLeft = x;
         // The thumbs are already here — the user put them here. Recording it keeps the paint
         // that follows from writing them back.
         this.syncedX = x;
         this.syncedY = y;
-        this.model.onScroll();
-        this.paintNow();
+        this.scrollNow(x, y);
     };
 
     /** Move the strips without hearing the echo as a gesture. */
@@ -769,6 +823,8 @@ export class RenderGrid {
      */
     private onScroll = (e: Event): void => {
         this.model.onScroll(e);
+        // Not left to the paint: a scroll that brings no new cell into view does not paint.
+        this.syncStrips();
     };
 
     // -----------------------------------------------------------------------
@@ -998,8 +1054,7 @@ export class RenderGrid {
         // Hidden, not removed. A cell with no box contributes no layout and paints nothing, so
         // this costs what a detached cell costs everywhere except the node count — and the node
         // keeps its frames, its media and its nested scroll offsets.
-        this.hiddenDisplay.set(el, el.style.display);
-        el.style.display = "none";
+        this.hideCell(el);
 
         // A retained cell is the one kind of cell that stays in the document while standing for
         // no coordinate — and `data-row` / `data-col` are how everything addresses a cell here:
@@ -1016,8 +1071,32 @@ export class RenderGrid {
         // this — and only this — is the eviction path that still detaches.
         if (!this.pool.release(el)) {
             parent.removeChild(el);
-            this.hiddenDisplay.delete(el);
+            // The grid is done with it. A renderer that keeps its own elements may bring it back.
+            this.showCell(el);
         }
+    }
+
+    /**
+     * Hide a cell that stays in the document, whatever it looked like.
+     *
+     * `!important` is what tells this `none` from one a renderer has written, and a cell can arrive
+     * here hidden already: taken from the pool in one layout and not wanted in the next, before a
+     * paint has shown it. What it has to get back is what it had before the *first* hiding then.
+     */
+    private hideCell(el: HTMLElement): void {
+        if (hiddenByGrid(el)) return;
+        this.hiddenDisplay ??= new WeakMap();
+        this.hiddenDisplay.set(el, el.style.display);
+        el.style.setProperty("display", "none", "important");
+    }
+
+    /** Undo `hideCell`. A `display` the renderer has written since then stands. */
+    private showCell(el: HTMLElement): void {
+        const display = this.hiddenDisplay?.get(el);
+        if (display === undefined) return;
+        this.hiddenDisplay?.delete(el);
+        if (hiddenByGrid(el)) el.style.display = display;
+        el.removeAttribute("data-avg-pooled");
     }
 
     /** Admit a cell: attach it if it is not already there, and undo any hiding. */
@@ -1032,17 +1111,9 @@ export class RenderGrid {
         // are absolutely positioned — so there is nothing to gain by moving one either way.
         if (el.parentElement !== parent) parent.append(el);
 
-        // Guarded on the option, not just on the lookup: with retention off nothing is ever
-        // hidden, so the map is always empty and consulting it would be a `WeakMap` read per
-        // admitted cell per frame bought for a case that cannot arise.
-        if (this.options.keepCellsAttached) {
-            const display = this.hiddenDisplay.get(el);
-            if (display !== undefined) {
-                el.style.display = display;
-                el.removeAttribute("data-avg-pooled");
-                this.hiddenDisplay.delete(el);
-            }
-        }
+        // Asked of the map and not of the option, which may have been switched off since the cell was
+        // hidden. A grid that never hides one has no map, and pays nothing here.
+        if (this.hiddenDisplay) this.showCell(el);
 
         // Last: attached, and visible again if it had been hidden. A listener that measures the
         // element gets a real box here and would have got a zero one anywhere earlier.
@@ -1090,6 +1161,10 @@ export class RenderGrid {
         setStyle(this.area, "overflow-anchor", "none");
         setStyle(this.container, "max-height", growToHeight ?? "unset");
         setStyle(this.container, "max-width", growToWidth ?? "unset");
+        // `growTo` may have made room for a strip.
+        setStyle(this.container, "margin-bottom", "");
+        setStyle(this.container, "margin-right", "");
+        this.grown = {};
 
         setStyle(this.area, "position", "relative");
 
@@ -1114,6 +1189,12 @@ export class RenderGrid {
         for (const key of ["stickyTop", "stickyBottom"] as const) {
             setStyle(this.regions[key], "position", "sticky");
             setStyle(this.regions[key], "z-index", "2");
+        }
+        // The left and right bands are inline boxes, side by side in one line. On the baseline, the
+        // default, the shorter of two boxes hangs lower than the other, and a low one sinks under a
+        // host's tall font. Both ends of a line belong at its top.
+        for (const key of INLINE_FLEX_REGIONS) {
+            setStyle(this.regions[key], "vertical-align", "top");
         }
         for (const key of ["stickyLeft", "stickyRight"] as const) {
             setStyle(this.regions[key], "position", "sticky");
@@ -1140,17 +1221,31 @@ export class RenderGrid {
     ): void {
         const { innerSize } = info;
         const opts = this.model.getOptions();
-        const width = this.model.size.width ?? 0;
-        const height = this.model.size.height ?? 0;
+        let width = this.model.size.width ?? 0;
+        let height = this.model.size.height ?? 0;
 
         const { growToHeight, growToWidth } = this.options;
 
+        setStyle(this.area, "width", px(innerSize.width));
+        setStyle(this.area, "height", px(innerSize.height));
+
         // The strips take the edges the native scrollbars used to, and the viewport gets what
         // is left. Two passes, because showing one bar shrinks the box the other has to fit in
-        // — the same decision `overflow: auto` makes internally.
+        // — the same decision `overflow: auto` makes internally. A root that grows with its content
+        // grows by the bar too, and only its size after that says whether the content fits.
         let needY = innerSize.height > height;
+        if (needY && growToWidth) {
+            this.growTo("width", growToWidth, true);
+            width = this.root.offsetWidth;
+        }
         const needX = innerSize.width > width - (needY ? this.barSize : 0);
-        if (needX) needY = innerSize.height > height - this.barSize;
+        if (needX) {
+            if (growToHeight) {
+                this.growTo("height", growToHeight, true);
+                height = this.root.offsetHeight;
+            }
+            needY = innerSize.height > height - this.barSize;
+        }
         this.barW = needY ? this.barSize : 0;
         this.barH = needX ? this.barSize : 0;
 
@@ -1168,21 +1263,21 @@ export class RenderGrid {
         // is what the platform's own bars do there.
         const drawn = px(Math.max(this.barSize, OVERLAY_STRIP_PX));
 
-        setStyle(this.stripY, "display", needY ? "block" : "none");
+        this.showStrip(this.stripY, needY);
         setStyle(this.stripY, "width", drawn);
         setStyle(this.stripY, "height", px(height - this.barH));
         setStyle(this.spacerY, "height", px(innerSize.height));
 
-        setStyle(this.stripX, "display", needX ? "block" : "none");
+        this.showStrip(this.stripX, needX);
         setStyle(this.stripX, "height", drawn);
         setStyle(this.stripX, "width", px(width - this.barW));
         setStyle(this.spacerX, "width", px(innerSize.width));
 
-        setStyle(this.container, "width", growToWidth ? "unset" : px(width - this.barW));
-        setStyle(this.container, "height", growToHeight ? "unset" : px(height - this.barH));
+        if (growToWidth) this.growTo("width", growToWidth, needY);
+        else setStyle(this.container, "width", px(width - this.barW));
+        if (growToHeight) this.growTo("height", growToHeight, needX);
+        else setStyle(this.container, "height", px(height - this.barH));
 
-        setStyle(this.area, "width", px(innerSize.width));
-        setStyle(this.area, "height", px(innerSize.height));
         // Published for the bottom-anchored overlays (`avg-extra`, the add-row button): with a
         // bottom band, "the bottom of the content" a host or the stylesheet anchors to is the
         // top of that band, not the area's edge the band overlays.
@@ -1283,6 +1378,41 @@ export class RenderGrid {
             );
             setStyle(el, "transform", `translate(0, -${innerSize.stickyBottomHeight}px)`);
         }
+    }
+
+    /**
+     * A strip that is not displayed cannot be scrolled, and comes back where it was. So one that appears
+     * is asked where it is.
+     */
+    private showStrip(strip: HTMLElement, shown: boolean): void {
+        if (shown && strip.style.display === "none") this.recheckStrips();
+        setStyle(strip, "display", shown ? "block" : "none");
+    }
+
+    /**
+     * Let the viewport take the size of its content, up to `cap`, with a strip beside it or without.
+     *
+     * The strip lies over the edge of the root, so the root has to be larger than the viewport by it:
+     * a margin does that. Without one the strip covers the end of the content, where no scroll can
+     * bring it out. Not where the strip is clear of the viewport already, in a root of another size.
+     */
+    private growTo(side: "width" | "height", cap: string, strip: boolean): void {
+        const [margin, max] =
+            side === "width" ? ["margin-right", "max-width"] : ["margin-bottom", "max-height"];
+        const offset = side === "width" ? "offsetWidth" : "offsetHeight";
+
+        let room = strip ? this.barSize : 0;
+        if (room) {
+            const taken = parseFloat(this.container.style.getPropertyValue(margin)) || 0;
+            if (this.container[offset] + taken + room <= this.root[offset]) room = 0;
+        }
+        // Compared here: a browser gives back another `calc()` than the one that was written.
+        const wanted = `${cap} ${room}`;
+        if (this.grown[side] === wanted) return;
+        this.grown[side] = wanted;
+        setStyle(this.container, side, "unset");
+        setStyle(this.container, margin, room ? px(room) : "");
+        setStyle(this.container, max, room ? `calc(${cap} - ${room}px)` : cap);
     }
 
     private toggleRegion(key: RegionKey, visible: boolean): void {

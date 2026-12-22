@@ -63,6 +63,7 @@ import {
     AVGridError,
     columnKeys,
     failUnknownColumn,
+    refuseNullRow,
     resolveContainer,
     validateColumns,
     validateColumnState,
@@ -366,6 +367,7 @@ export class AVGrid<R = any> {
 
         // The model layer opens editors without importing the view layer; this is the seam.
         this.model.models.editing.createEditor = createDefaultEditor;
+        this.model.models.editing.revealCell = (row, col) => this.render.revealCell(row, col);
 
         this.model.setRenderModel(this.render.model);
         this.interactions = new GridInteractions<R>(this.model, this.render);
@@ -505,6 +507,7 @@ export class AVGrid<R = any> {
                 `grid.addRows(rows, index?): rows must be an array of row objects.`,
             );
         }
+        refuseNullRow("rows", rows);
         if (!this.alive("grid.addRows()")) return [];
         return this.asApi(() => this.model.models.structure.addRows(rows, index, true));
     }

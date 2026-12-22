@@ -55,8 +55,18 @@ a step of a column resize in a sorted grid about 1 ms, from 47 ms or more; a fil
   ones from before. After a `setRows()` inside `onAddRows` the new row could be in another place.
 - A filter by a `bigint` was not stored, and one by `NaN` found nothing.
 - An input method lost its `Enter`, `Tab` and arrows to the grid, and its first letter.
+- Typing in a focused cell that was scrolled out of view left only the last letter in it, with no editor to
+  be seen. So did letters that came faster than the editor, after `End` for example.
+- With a column pinned on each side, the left ones were 20 px lower than their rows, and a click on a
+  checkbox took the row above.
 - The arrow keys in a pinned column scrolled sideways.
+- The scrollbar stood still during a scroll that showed no new row or column, and a drag of it jumped back. One
+  that had been away for a while, with fewer rows, came back at its old place.
+- With `growToHeight` and columns wider than the grid, the horizontal scrollbar covered the end of the last row
+  and brought a vertical one with nothing to scroll.
+- A `null` among the rows threw from the next paint, where nobody could catch it. It is refused, with its place.
 - `--avg-tree-indent` had no effect.
+- **Engine:** with `keepCellsAttached`, a cell could stay hidden when two updates came in one frame.
 
 ### Upgrading from 2.15
 
@@ -100,6 +110,10 @@ What you may notice without changing your code.
 
 - **`Tab` in the last cell leaves the grid**, and `Shift+Tab` in the first one. `tabWraps: true` brings the old
   behavior back. With `canAddRows`, `Tab` in the last cell adds a row as before.
+- **Typing on a focused cell scrolls it into view and opens the editor there**, and so does `startEdit()`.
+- An edit that is closed by a scroll leaves the focus in the grid, where it was lost. A letter typed while the
+  cell is still out of view goes on with that text.
+- A key that moves the focused cell takes the focus from a link or button inside a cell back to the grid.
 - **`setRows()` and column changes do not scroll to the focused cell.** Only a sort, a search or a filter
   does. Call `scrollToRow()` if you relied on it.
 - An open editor follows its row when the rows change, instead of staying at its position. When its row is
@@ -107,6 +121,7 @@ What you may notice without changing your code.
 - A stored `focus` goes to the row with its key, and a range whose corners have moved becomes one cell.
 - On a Mac, `Cmd` works like `Ctrl` for every key of the grid.
 - A closing menu or popover gives the focus back only if nothing else has taken it.
+- The focused cell has an `id`, `avg-cell-…`, for screen readers. A snapshot test sees it.
 - For tests that look elements up by role: a filter's checklist is a `listbox`, the rows of a menu are
   `menuitem`, and the body of a chip is a `button`.
 
@@ -128,6 +143,8 @@ What you may notice without changing your code.
 **Layout**
 
 - A percentage column is never narrower than 20 px. When there is no room the grid scrolls sideways.
+- A grid with `growToHeight` and a horizontal scrollbar is higher by the scrollbar, 15 px on Windows, unless it
+  is at its maximum. The same for the width with `growToWidth` and a vertical one.
 - `fitToWidth` lets the grid scroll when the columns do not fit. It does not stretch fixed widths, and never
   did: give one column `width: "100%"`.
 
@@ -135,6 +152,8 @@ What you may notice without changing your code.
 
 - `DisplayFormat` no longer has `date:…` and `utcToLocal:…`, which drew empty cells. Use `formatValue`.
 - `grid.model.events` no longer has `onRowsAdded` and `onRowsDeleted`. Use `onDataChange`.
+- `grid.model` no longer has `rowKeyAt`, and `grid.model.models.selected` no `setRowSelected`. Nothing used them:
+  call your `getRowKey`, and `toggleSelected()`.
 - `InvalidEditEvent.reason` is required, which matters to code that builds such an event, a test for example.
 - `PAINT_PATH_CALLBACK_KEYS` has `onDataChange`. An adapter of your own installs a proxy for it only when the
   host passes one.

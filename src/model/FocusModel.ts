@@ -29,6 +29,7 @@
  */
 
 import { isCommandKey, isTabKey } from "../core/keys";
+import { activeElementOf } from "../core/utils";
 import { isChromeColumn } from "../gridUtils";
 import type { RenderCell, RerenderInfo } from "av-render-grid";
 import type { CellFocus, Column } from "../types";
@@ -945,7 +946,7 @@ export class FocusModel<R> {
         // reference did nothing at all here, which makes a freshly tabbed-into grid feel
         // broken.
         if (rowIndex < 0 || columnIndex < 0) {
-            this.updateFocus(0, firstColumn, "click", { withScroll: true });
+            this.moveByKey(0, firstColumn, "click");
             return;
         }
 
@@ -1012,13 +1013,27 @@ export class FocusModel<R> {
                 break;
         }
 
-        this.updateFocus(
+        this.moveByKey(
             rowIndex,
             columnIndex,
             // Shift extends the selection, exactly as shift-clicking does. Tab is excluded:
             // shift+Tab is "go back one cell", not "extend".
             e.shiftKey && e.key !== "Tab" ? "shiftClick" : "click",
-            { withScroll: true },
         );
     };
+
+    /**
+     * Move the focus to a cell for a key, and the browser's focus back to the grid: the key may have
+     * been pressed on a link or a button in a cell, which the focus has left now. Not when the host
+     * has put it somewhere else, on hearing of the new cell.
+     */
+    private moveByKey(rowIndex: number, colIndex: number, selType: SelectionType): void {
+        const root = this.model.renderModel?.gridRef.current;
+        const before = root && activeElementOf(root);
+        this.updateFocus(rowIndex, colIndex, selType, { withScroll: true });
+
+        if (!root || !before || before === root || !root.contains(before)) return;
+        const now = activeElementOf(root);
+        if (!now || now === before || now === root.ownerDocument.body) this.model.focusGrid();
+    }
 }

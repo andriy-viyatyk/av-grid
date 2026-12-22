@@ -52,6 +52,7 @@
  */
 
 import { isImeKey, isTabKey } from "../core/keys";
+import { activeElementOf } from "../core/utils";
 import type { EditorContext, MountedCellEditor } from "../types";
 import { caretIndexAt } from "./CellInput";
 import { chevronDownIcon } from "./icons";
@@ -351,7 +352,7 @@ export function createCellSelect<R>(ctx: EditorContext<R>): MountedCellEditor {
         if (done || disposed) return;
         // The window lost focus (another app, devtools): the input is still the active element
         // and will be again. Only a blur that moved the focus *within the page* leaves.
-        if (input.ownerDocument.activeElement === input) return;
+        if (activeElementOf(input) === input) return;
         leave();
     }
 
@@ -372,7 +373,7 @@ export function createCellSelect<R>(ctx: EditorContext<R>): MountedCellEditor {
 
     function onCaretDown(e: Event): void {
         e.preventDefault();
-        if (input.ownerDocument.activeElement !== input) input.focus({ preventScroll: true });
+        if (activeElementOf(input) !== input) input.focus({ preventScroll: true });
     }
 
     input.addEventListener("input", onInput);

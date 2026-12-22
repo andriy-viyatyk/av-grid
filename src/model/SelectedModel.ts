@@ -113,14 +113,6 @@ export class SelectedModel<R> {
         this.apply(next);
     };
 
-    setRowSelected = (rowKey: string, selected: boolean): void => {
-        if (this._selected.has(rowKey) === selected) return;
-        const next = new Set(this._selected);
-        if (selected) next.add(rowKey);
-        else next.delete(rowKey);
-        this.apply(next);
-    };
-
     /** Select every *displayed* row — so a filtered grid selects what the user can see. */
     selectAll = (): void => {
         const getRowKey = this.model.options.getRowKey;

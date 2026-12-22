@@ -51,10 +51,19 @@
  *
  * The session is also what an `EditorContext` is bound to. An editor that answers late — after a
  * server lookup, say — talks to a session that is over, and changes nothing.
+ *
+ * ### No key falls between the edit and its editor
+ *
+ * An edit opens at once, its editor with the next paint, and none at all while the cell is scrolled out
+ * of view. A key pressed in between belongs to the edit: taken for one of the grid's own, a letter
+ * would end the edit and begin another one with itself. So whoever needs the editor has it drawn
+ * (`showEditor`): a key that opens an edit, for the keys behind it, and `takeKey` for an edit that was
+ * opened in another way. That is also what brings the cell into view.
  */
 
 import { gridBoolean } from "../cellValue";
 import { isCommandKey, isImeKey, isTabKey } from "../core/keys";
+import { activeElementOf } from "../core/utils";
 import type {
     CellEdit,
     CellEditor,
@@ -94,6 +103,8 @@ interface EditSession<R> {
     editor?: MountedCellEditor;
     /** Has the editor been in a cell? The first mount focuses it, a later one gives it back. */
     mounted: boolean;
+    /** It has been given the focus, so keys go to it by themselves from here on. */
+    focused: boolean;
     /** The cell the editor goes into once that is in the document. See `mountEditor`. */
     waitingFor?: HTMLElement;
     /** Set from the moment a paint takes the editor out of its cell until the paint is over. */
@@ -111,7 +122,16 @@ export class EditingModel<R> {
      */
     createEditor?: (ctx: EditorContext<R>) => MountedCellEditor;
 
+    /** Scroll a cell into view and paint it before returning. By grid row. Assigned like the above. */
+    revealCell?: (gridRow: number, colIndex: number) => void;
+
     private session?: EditSession<R>;
+
+    /**
+     * What was being typed when a scroll closed the editor, and the value that has left in the cell.
+     * The next letter goes on from there: see `continuedText`.
+     */
+    private interrupted?: { rowKey: string; columnKey: string; text: string; value: unknown };
 
     constructor(model: AVGridModel<R>) {
         this.model = model;
@@ -176,6 +196,8 @@ export class EditingModel<R> {
      *
      * `openedBy` decides where the caret starts — see `EditOrigin`. It defaults from `initial`,
      * so only the pointer callers have to say anything, and `pointerX` is theirs to supply.
+     *
+     * A cell that is not on screen is scrolled into view, once the task that asked is over.
      */
     openEdit = (
         dataRow: number,
@@ -184,6 +206,7 @@ export class EditingModel<R> {
         openedBy: EditOrigin = initial !== undefined ? "typing" : "key",
         pointerX?: number,
     ): void => {
+        this.interrupted = undefined;
         const { rows, write } = this.model.models;
         const { rows: refs, columns } = write.block([dataRow, dataRow], [colIndex, colIndex]);
         const column = this.model.data.columns[colIndex];
@@ -225,17 +248,19 @@ export class EditingModel<R> {
         // Editing a sorted or filtered column would otherwise move the row out from under the
         // caret on the first keystroke.
         const releaseOrder = rows.holdOrder();
-        this.session = {
+        const session: EditSession<R> = {
             row,
             column: columns[0],
             openedOn: column,
             mounted: false,
+            focused: false,
             moving: false,
             release: () => {
                 untrack();
                 releaseOrder();
             },
         };
+        this.session = session;
 
         this.model.update({
             cells: [
@@ -244,6 +269,10 @@ export class EditingModel<R> {
                     col: write.resolveColumn(columns[0]).index,
                 },
             ],
+        });
+        // Behind the recompute that was just asked for: it has built the editor if the cell is drawn.
+        queueMicrotask(() => {
+            if (this.session === session && !session.editor) this.showEditor(session);
         });
     };
 
@@ -335,7 +364,7 @@ export class EditingModel<R> {
 
     private editorHasFocus(session: EditSession<R>): boolean {
         const element = session.editor?.element;
-        return Boolean(element?.contains(element.ownerDocument.activeElement));
+        return Boolean(element?.contains(activeElementOf(element)));
     }
 
     /** Commit and close. The public `grid.commitEdit()`. */
@@ -351,6 +380,7 @@ export class EditingModel<R> {
      * it, `settle` decides.
      */
     onFocusMoved = (): void => {
+        this.interrupted = undefined;
         if (!this.session) return;
         const focus = this.model.models.focus.focus;
         if (
@@ -583,6 +613,14 @@ export class EditingModel<R> {
         if (cell && el.contains(cell)) this.mountEditor(cell);
     };
 
+    /** Have the editor in its cell, in view and with the focus, before this returns. */
+    private showEditor(session: EditSession<R>): void {
+        const { index } = this.model.models.write.resolveColumn(session.column);
+        if (session.focused || session.row.index < 0 || index < 0) return;
+        this.revealCell?.(this.model.dataRowToGridRow(session.row.index), index);
+        this.focusEditor(session);
+    }
+
     /**
      * The editor is now in the document. Focus it — unless it was only moved to another cell, in
      * which case `editorMoving` gives the focus back.
@@ -592,12 +630,18 @@ export class EditingModel<R> {
      */
     private editorMounted(): void {
         const session = this.session;
-        const editor = session?.editor;
-        if (!session || !editor || session.mounted) return;
+        if (!session || session.mounted) return;
         session.mounted = true;
-        queueMicrotask(() => {
-            if (this.session === session && editor.element.isConnected) editor.focus();
-        });
+        queueMicrotask(() => this.focusEditor(session));
+    }
+
+    /** Give the editor the focus it starts with, once. */
+    private focusEditor(session: EditSession<R>): void {
+        const { editor } = session;
+        if (this.session !== session || session.focused || !session.mounted) return;
+        if (!editor?.element.isConnected) return;
+        session.focused = true;
+        editor.focus();
     }
 
     /**
@@ -630,14 +674,15 @@ export class EditingModel<R> {
     }
 
     /**
-     * Does this cell element currently hold the open editor? One reference comparison — two for
-     * a tree cell, whose editor mounts in the content host one level down (`DataCell`).
+     * Does this cell element currently hold the open editor, or is it the one the editor waits for?
+     * That one may be painted as another row before it was ever on screen, when the rows change twice
+     * in a frame. A tree cell has the editor in its content host, one level down (`DataCell`).
      */
     ownsCell(el: HTMLElement): boolean {
-        const editor = this.session?.editor;
+        const { editor, waitingFor } = this.session ?? {};
         if (editor === undefined) return false;
-        const parent = editor.element.parentElement;
-        return parent === el || (parent !== null && parent.parentElement === el);
+        const holder = waitingFor ?? editor.element.parentElement;
+        return holder === el || (holder !== null && holder.parentElement === el);
     }
 
     /**
@@ -682,16 +727,56 @@ export class EditingModel<R> {
      */
     onViewportScrolled = (): void => {
         const session = this.session;
-        if (!session || session.row.index < 0) return;
-        // `rendered` rather than `visible`: it is the window that actually has cells in it,
-        // overscan included, and having a cell is the whole question here.
-        const rendered = this.model.renderModel?.renderInfo.current.rendered;
-        if (!rendered) return;
-        const gridRow = this.model.dataRowToGridRow(session.row.index);
-        if (gridRow < rendered.top || gridRow > rendered.bottom) {
-            this.closeEdit(true, this.editorHasFocus(session));
-        }
+        if (this.interrupted) this.forgetSeenText();
+        // An editor that has not been on screen cannot leave it: it is about to be scrolled to.
+        if (!session?.mounted || session.row.index < 0) return;
+        const { index } = this.model.models.write.resolveColumn(session.column);
+        if (index < 0 || this.isDrawn(session.row.index, index)) return;
+
+        const text = this.typedText(session);
+        this.closeEdit(true, this.editorHasFocus(session));
+        if (text === undefined || this.isEditing) return;
+        const { row, column } = session;
+        const value = (row.row as any)[column.key];
+        this.interrupted = { rowKey: row.key, columnKey: column.key, text, value };
     };
+
+    /** Has this cell an element? The overscan has, too, and a pinned column at every scroll. */
+    private isDrawn(dataRow: number, colIndex: number): boolean {
+        const cells = this.model.renderModel?.renderInfo.current.map;
+        return cells?.[`${this.model.dataRowToGridRow(dataRow)}_${colIndex}`] !== undefined;
+    }
+
+    /** What the user has made of the value in one of the grid's own editors. */
+    private typedText({ editor, openedOn, row }: EditSession<R>): string | undefined {
+        if (!editor || openedOn.editor) return undefined;
+        const { element } = editor;
+        const input = element instanceof HTMLInputElement ? element : element.querySelector("input");
+        const before = (row.row as any)[openedOn.key];
+        return input?.value === String(before ?? "") ? undefined : input?.value;
+    }
+
+    /**
+     * What a letter typed on this cell is added to. Nothing, usually: it replaces the value. But a
+     * scroll that is still running takes a cell away from under the typing, and the letters before and
+     * after that are one word. Not when the cell got another value since, a `Delete` for example, and not
+     * once it has been in view again, where it can be seen not to be edited.
+     */
+    private continuedText(dataRow: number, colIndex: number): string {
+        const before = this.interrupted;
+        if (!before || this.isDrawn(dataRow, colIndex)) return "";
+        const cell = this.model.cellContext(dataRow, colIndex);
+        if (cell?.rowKey !== before.rowKey || String(cell.column.key) !== before.columnKey) return "";
+        // A host that writes itself may have done so only now.
+        const same = Object.is(cell.value, before.value) || String(cell.value) === before.text;
+        return same ? before.text : "";
+    }
+
+    /** The cell of `interrupted` is in view again, after a scroll. It has the focus still. */
+    private forgetSeenText(): void {
+        const focus = this.model.models.focus.getGridFocus();
+        if (!focus || this.isDrawn(focus.rowIndex, focus.colIndex)) this.interrupted = undefined;
+    }
 
     private setEditValue = (value: any): void => {
         this.model.state.update((s) => {
@@ -724,6 +809,50 @@ export class EditingModel<R> {
     // -----------------------------------------------------------------------
     // Input
     // -----------------------------------------------------------------------
+
+    /**
+     * A key has reached the grid. Is it one for an edit whose editor does not have the focus yet?
+     *
+     * The editor is put on screen and gets the key as if it had been pressed in there: a copy of the
+     * event goes to it, and unless it prevents that, the browser does what the key does by itself. It
+     * does that where the focus is by then, so a letter is typed into the editor.
+     */
+    takeKey(e: KeyboardEvent): boolean {
+        const session = this.session;
+        if (!session || session.focused || !this.model.options.editable) return false;
+
+        this.showEditor(session);
+        if (this.session !== session) return false;
+        if (!this.editorHasFocus(session)) return this.typeAhead(session, e);
+        if (isImeKey(e)) return true;
+
+        e.stopPropagation();
+        const element = session.editor!.element;
+        const copy = new KeyboardEvent(e.type, e);
+        (activeElementOf(element) ?? element).dispatchEvent(copy);
+        if (copy.defaultPrevented) e.preventDefault();
+        return true;
+    }
+
+    /** The same while there is no editor to be had, in a grid that has no size: on the value itself. */
+    private typeAhead(session: EditSession<R>, e: KeyboardEvent): boolean {
+        const edit = this.edit;
+        if (session.editor || !edit) return false;
+        if (isImeKey(e)) return true;
+        if (OPEN_KEYS.has(e.code)) {
+            e.preventDefault();
+            if (e.code !== "F2") this.commitEdit();
+            return true;
+        }
+        if (e.key.length !== 1 || isCommandKey(e) || e.altKey) return false;
+        e.preventDefault();
+        // The rule the editors have for their first key: opened by key, the value is selected.
+        const before = edit.openedBy === "key" ? "" : (edit.value ?? "");
+        this.model.state.update((s) => {
+            s.cellEdit = { ...edit, value: `${before}${e.key}`, openedBy: "typing", changed: true };
+        });
+        return true;
+    }
 
     /**
      * A press on the cell that already had the focus opens the editor — the reference's
@@ -789,7 +918,7 @@ export class EditingModel<R> {
                 // to open on a boolean, so it does the same thing.
                 this.toggleBooleans(true);
             } else if (this.model.models.focus.singleCellSelected) {
-                this.openEdit(rowIndex, colIndex);
+                this.openByKey(rowIndex, colIndex);
             }
             return;
         }
@@ -802,7 +931,7 @@ export class EditingModel<R> {
             if (this.togglesInsteadOfEditing(column)) {
                 this.toggleBooleans(false);
             } else if (this.model.models.focus.singleCellSelected) {
-                this.openEdit(rowIndex, colIndex);
+                this.openByKey(rowIndex, colIndex);
             }
             return;
         }
@@ -832,8 +961,15 @@ export class EditingModel<R> {
             return;
         }
         if (!composing) e.preventDefault();
-        this.openEdit(rowIndex, colIndex, composing ? "" : e.key);
+        const typed = this.continuedText(rowIndex, colIndex);
+        this.openByKey(rowIndex, colIndex, composing ? typed : typed + e.key);
     };
+
+    /** Open an edit with its editor, which has the focus when this returns: the next key is for it. */
+    private openByKey(dataRow: number, colIndex: number, initial?: string): void {
+        this.openEdit(dataRow, colIndex, initial);
+        if (this.session) this.showEditor(this.session);
+    }
 }
 
 /**
@@ -859,7 +995,7 @@ function moveInto(parent: Element, element: Element): void {
  * element, before anything inside it hears them. Call the result with whether the element is back.
  */
 function keepFocus(element: HTMLElement): (back: boolean) => void {
-    const active = element.ownerDocument.activeElement as HTMLInputElement | null;
+    const active = activeElementOf(element) as HTMLInputElement | null;
     if (!active || !element.contains(active)) return () => {};
 
     // Not numbers for a control without a text selection, a checkbox or a date for example.
@@ -869,7 +1005,7 @@ function keepFocus(element: HTMLElement): (back: boolean) => void {
     element.addEventListener("focusout", stop, true);
 
     return (back) => {
-        if (back && element.ownerDocument.activeElement !== active) {
+        if (back && activeElementOf(element) !== active) {
             active.focus({ preventScroll: true });
             if (typeof selectionStart === "number") {
                 active.setSelectionRange(

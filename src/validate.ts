@@ -1107,7 +1107,20 @@ export function validateRows<R>(
                 `Pass an empty array for an empty grid: ${emptyCall}.`,
         );
     }
+    refuseNullRow("rows", rows);
     return rows;
+}
+
+/**
+ * A `null` among the rows would be found by the paint, where nobody can catch it. `includes` answers
+ * for 100,000 rows in a fiftieth of a millisecond. Holes and `undefined` are drawn as empty rows.
+ */
+export function refuseNullRow(name: string, rows: readonly unknown[]): void {
+    if (!rows.includes(null)) return;
+    fail(
+        `\`${name}[${rows.indexOf(null)}]\` is null. Every row must be an object; ` +
+            `leave the empty ones out: ${name}.filter((row) => row !== null).`,
+    );
 }
 
 /** The columns the host gave, checked, or the ones the rows suggest. */
@@ -1141,6 +1154,7 @@ export function validateFooterRows<R>(footerRows: unknown): readonly R[] | undef
                 `Omit it for no footer.`,
         );
     }
+    if (footerRows) refuseNullRow("footerRows", footerRows);
     return footerRows;
 }
 

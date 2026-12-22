@@ -56,9 +56,14 @@ export class Tail {
 
     /** The content is on screen, at offset `y`: put the container there, if the view was moved. */
     settle(container: HTMLElement, info: RenderInputPrepared, y: number): void {
+        const before = this.painted;
         this.painted = endOf(info);
         if (y > this.painted - 1) this.following = true;
-        if (!this.moved) return;
+        if (!this.moved) {
+            // Shorter content has put the container there. No event says so if it was hidden meanwhile.
+            if (this.painted < before && near(container.scrollTop, y)) this.seen = y;
+            return;
+        }
         this.moved = false;
         const now = container.scrollTop;
         // Shorter content has put it there already.

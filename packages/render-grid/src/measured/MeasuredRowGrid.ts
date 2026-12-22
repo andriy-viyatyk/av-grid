@@ -53,6 +53,7 @@
 import { RenderGrid, type RenderGridShellOptions } from "../render/RenderGrid";
 import type { RenderGridModel } from "../render/RenderGridModel";
 import type { RenderGridStats } from "../render/RenderGrid";
+import { getStarts } from "../render/renderInfo";
 import type { RenderCellParams, RenderCellFunc, RenderedCell } from "../render/types";
 import {
     MeasuredRowHeights,
@@ -162,25 +163,58 @@ export class MeasuredRowGrid {
     }
 
     /**
-     * Rows were inserted, removed or reordered: forget the measured heights from `fromRow` down, and
-     * draw again.
+     * Rows were inserted, removed or reordered: measure again, and draw. Not needed for rows that are
+     * appended at the end.
      *
      * ```js
      * entries.splice(5, 1);
      * grid.invalidate(5);
      * ```
      *
-     * Heights are kept by row index, so without this every row below would have the height of
-     * another one until it is drawn. The rows on screen are measured in the same call. The others
-     * have the height an unmeasured row has, or that of `getInitialRowHeight`, until they are drawn.
-     * Appending rows at the end needs no call.
+     * Heights are kept by row index, so without this every row below would have the height of another
+     * one until it is drawn. The rows on screen are measured before this returns. The others keep the
+     * height they had as an estimate until they are drawn; `getInitialRowHeight` goes before it.
+     *
+     * **`fromRow` is the row where it happened**, and it keeps the reader at the same rows: the rows
+     * that came or went since the last recompute are taken to be there. So call it after each such
+     * change. Leave it out for a reorder, or when the place is not known: the list then stays at the
+     * same row number.
      */
-    invalidate(fromRow = 0): void {
+    invalidate(fromRow?: number): void {
         if (this.inert) return;
-        this.heights.invalidate(fromRow);
-        // At once, and committed at once, so that the browser never shows the assumed heights.
-        this.grid.model.update({ all: true, force: true });
+        const { model } = this.grid;
+        const { visible, rowStarts, input } = model.renderInfo.current;
+        const { x, y } = model.offset;
+
+        // The row the reader is at, and how far into it. Followed by its number.
+        const { rowCount } = model;
+        const moved = fromRow === undefined ? 0 : rowCount - input.rowCount;
+        let top = visible.top;
+        let into = y - (getStarts(rowStarts, top) ?? 0);
+        if (fromRow !== undefined && top >= fromRow) {
+            // Gone itself: the one that took its place, from its beginning.
+            if (top + moved < fromRow) into = -(model.renderInfo.current.innerSize.stickyTopHeight);
+            top = Math.max(fromRow, top + moved);
+        }
+
+        this.heights.invalidate(fromRow, moved, rowCount);
+
+        // Before anything is drawn. Not in a list that is at its top: what is inserted there is to be
+        // seen. And one that follows its end goes there whatever is said here.
+        if (y > 0) {
+            let start = 0;
+            for (let row = 0; row < Math.min(top, rowCount); row++) {
+                start += this.heights.rowHeight(row) as number;
+            }
+            model.offset = { x, y: Math.max(0, start + into) };
+        }
+
+        // All of it at once, so that the browser never shows an estimate: the cells have to be in the
+        // document to be measured, and the container has to have the new height to be scrolled.
+        this.grid.flush({ all: true });
+        if (model.offset.y !== y) this.grid.scrollNow(x, model.offset.y);
         this.heights.commitPending();
+        this.grid.flush();
     }
 
     /**

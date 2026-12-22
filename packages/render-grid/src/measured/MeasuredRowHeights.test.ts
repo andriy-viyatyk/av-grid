@@ -207,3 +207,65 @@ describe("disposal", () => {
         expect(heights.rowHeight(0)).toBe(24);
     });
 });
+
+describe("invalidate", () => {
+    /** Rows of 101, 102, 103 … and 40 for a row nobody has measured. */
+    function measured(count: number, over: object = {}) {
+        const heights = new MeasuredRowHeights({ rowHeight: 40, preferMinHeightForNewRows: true, minRowHeight: 40, ...over });
+        for (let row = 0; row < count; row++) heights.setRowHeight(row, 101 + row);
+        heights.commitPending();
+        return heights;
+    }
+    const of = (heights: MeasuredRowHeights, count: number) =>
+        Array.from({ length: count }, (_, row) => heights.rowHeight(row));
+
+    it("keeps the heights as estimates, and takes none for a measurement", () => {
+        const heights = measured(4);
+        heights.invalidate(1);
+        expect(of(heights, 5)).toEqual([101, 102, 103, 104, 40]);
+        expect([0, 1, 2, 3].map((row) => heights.heightOf(row))).toEqual([
+            101,
+            undefined,
+            undefined,
+            undefined,
+        ]);
+        heights.dispose();
+    });
+
+    it("moves them with the rows", () => {
+        const removed = measured(5);
+        removed.invalidate(1, -2, 3);
+        expect(of(removed, 4)).toEqual([101, 104, 105, 40]);
+        const inserted = measured(3);
+        inserted.invalidate(1, 2, 5);
+        expect(of(inserted, 6)).toEqual([101, 40, 40, 102, 103, 40]);
+        // And once more, with estimates and measurements mixed.
+        inserted.setRowHeight(3, 200);
+        inserted.commitPending();
+        inserted.invalidate(0, -1, 4);
+        expect(of(inserted, 5)).toEqual([40, 40, 200, 103, 40]);
+        for (const heights of [removed, inserted]) heights.dispose();
+    });
+
+    it("leaves nothing for rows that are appended later", () => {
+        const heights = measured(5);
+        heights.invalidate(0, 0, 2);
+        expect(of(heights, 3)).toEqual([101, 102, 40]);
+        heights.dispose();
+    });
+
+    it("lets the host's own number go before an estimate", () => {
+        const heights = measured(3, { getInitialRowHeight: (row: number) => (row === 1 ? 77 : undefined) });
+        heights.invalidate();
+        expect(of(heights, 3)).toEqual([101, 77, 103]);
+        heights.dispose();
+    });
+
+    it("says that its answers have changed", () => {
+        const heights = measured(3);
+        const { version } = heights.rowHeight;
+        heights.invalidate(0, -1, 2);
+        expect(heights.rowHeight.version).not.toBe(version);
+        heights.dispose();
+    });
+});

@@ -125,7 +125,7 @@ later, and a listener bound to it goes along.
 | `overscanRow`, `overscanColumn` | `number` | `0` | Rows and columns drawn ahead, in the direction of the scroll. A browser scrolls first and tells the page afterwards, so with `0` a fast wheel shows a blank edge. 4 rows cover it. |
 | `whiteSpaceY`, `whiteSpaceX` | `number` | `20` | Room after the last row and column. `whiteSpaceY` is `0` by default with `stickyBottom`; `whiteSpaceX` is not used with `stickyRight`, `fitToWidth` or a percentage column. |
 | `height` | `string` | — | CSS height of the root. |
-| `growToHeight`, `growToWidth` | `string` | — | A cap instead: the root is as large as its content, up to this. |
+| `growToHeight`, `growToWidth` | `string` | — | A cap instead: the root is as large as its content, up to this. A scrollbar on the other axis is part of that size, and within the cap. |
 | `fitToWidth` | `boolean` | `false` | No room after the last column, and no sideways scrolling while the columns fit. Fixed widths are not stretched. |
 | `className`, `name` | `string` | — | A class of the root, and its `data-name`. |
 | `watchHost` | `boolean` | `true` | See [Surviving a host that moves the grid](#surviving-a-host-that-moves-the-grid). |
@@ -156,6 +156,7 @@ engine.setOptions({ height: undefined, growToHeight: `${Math.min(rows.length * 2
 | `root`, `container`, `area` | The outer element, the scrolling one, and the sized one the cells are in. |
 | `addOverlay(el, region?)` | Put an element of your own among the cells, which the engine never recycles: in the scrolling `"content"` (default) or in the `"header"` band. Position it yourself. |
 | `revalidate()` | Check the scroll position after the grid was moved in the page. |
+| `flush(what?)`, `revealCell(row, col)`, `scrollNow(x, y)` | Draw what is pending, bring a cell into view, or go to an offset, **before the call returns**. For a layer over the engine that needs the elements at once. Each costs a paint; `model` has what the next frame can do. |
 | `stats`, `resetStats()` | `paints`, `syncPaints`, `cellsAppended`, `cellsRemoved`, `lastPaintMs`, `totalPaintMs`, and the hits and misses of the pool: how a change to a renderer is judged. |
 | `pool` | The `CellPool`. |
 | `destroy()` | Remove the root, the listeners and the observers. |
@@ -371,15 +372,25 @@ to feed back through `getInitialRowHeight` next time.
 
 **After inserting, removing or reordering rows, call `grid.invalidate(fromRow)`.** Heights are kept
 by row index, so every row below the change would otherwise have the height of another one until it
-is drawn. `invalidate` forgets the heights from that row down (from the first one when it is left
-out) and draws again, so no `update()` is needed beside it. The rows on screen are measured in the
-same call; the others take the height of an unmeasured row until they are drawn. Appending at the end
-needs no call.
+is drawn. The rows on screen are measured and drawn before the call returns, so no `update()` is needed
+beside it. The others keep the height they had as an estimate until they are drawn
+(`getInitialRowHeight` goes before it). Appending at the end needs no call.
 
 ```js
 entries.splice(5, 1);
 grid.invalidate(5);
+
+entries.splice(0, 100);           // the oldest go
+grid.invalidate(0);
+entries.push(...newer);           // and new ones come: after the call, not before it
+grid.model.update({});
 ```
+
+**`fromRow` is where the rows came or went**, and with it the reader stays at the same rows, down to the
+pixel: the list compares the number of rows with the last one it has drawn, and takes the difference to be
+at `fromRow`. So call it once for each such place. Leave it out for a reorder, or when you do not know the
+place: the list then stays at the same row *number*. A list that is at its top stays there and shows what is
+inserted, and one that [follows its end](#following-the-end--followtail) goes on doing so.
 
 #### Following the end — `followTail`
 

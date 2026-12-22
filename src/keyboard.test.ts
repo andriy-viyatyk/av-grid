@@ -498,3 +498,237 @@ describe("the focused cell, for a screen reader", () => {
         expect(document.activeElement).toBe(g.element);
     });
 });
+
+describe("a key pressed before the editor is on screen", () => {
+    /** Press keys one after another in one task, and do what a browser does with a letter. */
+    function hit(...keys: string[]): void {
+        for (const key of keys) {
+            if (press(key).defaultPrevented || key.length > 1) continue;
+            const input = document.activeElement;
+            if (!(input instanceof HTMLInputElement)) continue;
+            const from = input.selectionStart ?? input.value.length;
+            const to = input.selectionEnd ?? from;
+            input.value = input.value.slice(0, from) + key + input.value.slice(to);
+            input.setSelectionRange(from + 1, from + 1);
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+    }
+
+    function edited(count = 300, extra: Partial<AVGridOptions<Row>> = {}) {
+        const edits: string[] = [];
+        const g = grid(count, {
+            getRowKey: (r) => r.id,
+            onEdit: (e) => void edits.push(`${e.rowKey}.${e.columnKey}=${e.value}`),
+            ...extra,
+        });
+        return { g, edits };
+    }
+
+    const scroll = async (g: AVGrid<Row>, top: number) => {
+        const viewport = g.render.container;
+        viewport.scrollTop = top;
+        viewport.dispatchEvent(new Event("scroll"));
+        await settle();
+    };
+    const shown = (g: AVGrid<Row>, row: number) =>
+        g.element.querySelector(`[data-type="data-cell"][data-row="${row}"]`);
+
+    it("types on into the edit that the first letter opened", () => {
+        const { g, edits } = edited();
+        g.focusCell(1, 0);
+        hit("x", "y", "z");
+        expect(editor(g).value).toBe("xyz");
+        hit("Enter");
+        expect(edits).toEqual(["r1.a=xyz"]);
+        expect(document.activeElement).toBe(g.element);
+    });
+
+    it("brings a focused cell that is scrolled away into view, and edits it", async () => {
+        const { g, edits } = edited();
+        g.focusCell(3, 0);
+        await scroll(g, 4000);
+        expect(shown(g, 3)).toBeNull();
+
+        hit("x", "y", "z");
+        expect(shown(g, 3)!.contains(editor(g))).toBe(true);
+        expect(document.activeElement).toBe(editor(g));
+        expect(edits).toEqual([]);
+        await settle();
+        hit("Enter");
+        expect(edits).toEqual(["r3.a=xyz"]);
+        expect(g.isEditing()).toBe(false);
+    });
+
+    it("Tab, an arrow and Escape end that edit as they end any other", async () => {
+        for (const [key, at, value] of [
+            ["Tab", [3, 1], ["r3.a=x"]],
+            ["ArrowDown", [4, 0], ["r3.a=x"]],
+            ["Escape", [3, 0], []],
+        ] as const) {
+            const { g, edits } = edited();
+            g.focusCell(3, 0);
+            await scroll(g, 4000);
+            hit("x", key);
+            expect(g.isEditing()).toBe(false);
+            expect(cell(g)).toEqual(at);
+            expect(edits).toEqual(value);
+        }
+    });
+
+    it("goes to an edit that startEdit() opened, in view and out of it", () => {
+        for (const row of [1, 200]) {
+            const { g, edits } = edited();
+            g.startEdit(row, 1);
+            hit("x", "y", "Enter");
+            expect(edits).toEqual([`r${row}.b=xy`]);
+            expect(shown(g, row)).not.toBeNull();
+        }
+    });
+
+    it("startEdit() alone brings the cell into view as well", async () => {
+        const { g } = edited();
+        g.startEdit(200, 1);
+        await settle();
+        expect(shown(g, 200)).not.toBeNull();
+        expect(editor(g).value).toBe("b200");
+        expect(document.activeElement).toBe(editor(g));
+    });
+
+    it("is offered to a column's own editor, which may refuse it", () => {
+        const heard: string[] = [];
+        const { g } = edited(3, {
+            columns: [
+                {
+                    key: "a",
+                    width: 100,
+                    editor: (ctx) => {
+                        const input = document.createElement("input");
+                        input.value = String(ctx.value);
+                        input.addEventListener("keydown", (e) => {
+                            heard.push(e.key);
+                            if (e.key === "q") e.preventDefault();
+                        });
+                        return input;
+                    },
+                },
+            ],
+        });
+        g.startEdit(0, 0);
+        hit("q", "x");
+        // The second one is pressed in the editor, and heard once as well.
+        expect(heard).toEqual(["q", "x"]);
+        expect((document.activeElement as HTMLInputElement).value).toBe("a0x");
+    });
+
+    it("leaves the key of an input method to the editor", async () => {
+        const { g } = edited();
+        g.focusCell(3, 0);
+        await scroll(g, 4000);
+        const first = press("Process", { code: "KeyK", keyCode: 229 } as KeyboardEventInit);
+        // Before the composition starts, so that it starts in the cell.
+        expect(first.defaultPrevented).toBe(false);
+        expect(document.activeElement).toBe(editor(g));
+        expect(editor(g).value).toBe("");
+    });
+
+    it("is not lost in a grid without a size", () => {
+        const host = document.createElement("div");
+        document.body.append(host);
+        const edits: unknown[] = [];
+        const g = AVGrid.create<Row>(host, {
+            rows: rows(3),
+            columns: [{ key: "a", width: 100 }],
+            editable: true,
+            onEdit: (e) => void edits.push(e.value),
+        });
+        grids.push(g);
+        g.focus();
+        g.focusCell(1, 0);
+        hit("x", "y", "Enter", "F2", "z", "Escape");
+        expect(edits).toEqual(["xy"]);
+        expect(g.isEditing()).toBe(false);
+    });
+
+    it("goes on with the word when a scroll takes the cell away in the middle of it", async () => {
+        const { g, edits } = edited();
+        g.focusCell(3, 0);
+        hit("x", "y");
+        await scroll(g, 4000);
+        expect(edits).toEqual(["r3.a=xy"]);
+        expect(document.activeElement).toBe(g.element);
+        hit("z", "Enter");
+        expect(edits).toEqual(["r3.a=xy", "r3.a=xyz"]);
+    });
+
+    for (const [what, meanwhile] of [
+        ["the cell was in view again", (g) => scroll(g, 0)],
+        [
+            "the cell was in view again, for a moment",
+            async (g) => {
+                await scroll(g, 0);
+                await scroll(g, 4000);
+            },
+        ],
+        ["the cell was emptied", () => void press("Delete")],
+        [
+            "the focus was somewhere else",
+            async (g) => {
+                g.focusCell(4, 0);
+                g.focusCell(3, 0);
+            },
+        ],
+    ] as Array<[string, (g: AVGrid<Row>) => void | Promise<void>]>) {
+        it(`begins anew when ${what} meanwhile`, async () => {
+            const { g, edits } = edited();
+            g.focusCell(3, 0);
+            hit("x", "y");
+            await scroll(g, 4000);
+            await meanwhile(g);
+            hit("z", "Enter");
+            expect(edits[0]).toBe("r3.a=xy");
+            expect(edits.at(-1)).toBe("r3.a=z");
+        });
+    }
+});
+
+describe("a key pressed on something in a cell", () => {
+    const linked = (extra: Partial<AVGridOptions<Row>> = {}) =>
+        grid(3, {
+            columns: [
+                { key: "a", width: 100 },
+                {
+                    key: "b",
+                    width: 100,
+                    render: (c) => {
+                        const a = document.createElement("a");
+                        a.href = "#";
+                        a.textContent = String(c.value);
+                        return a;
+                    },
+                },
+            ],
+            ...extra,
+        });
+
+    it("gives the focus back to the grid when it moves the focused cell", () => {
+        const g = linked();
+        for (const [key, init] of [
+            ["Tab", { shiftKey: true }],
+            ["ArrowDown", {}],
+        ] as const) {
+            g.focusCell(1, 1);
+            g.element.querySelector<HTMLElement>('[data-row="1"] a')!.focus();
+            expect(press(key, init).defaultPrevented).toBe(true);
+            expect(document.activeElement).toBe(g.element);
+        }
+    });
+
+    it("leaves the focus where the host has put it", () => {
+        const panel = document.createElement("input");
+        const g = linked({ onFocusChange: () => panel.focus() });
+        document.body.append(panel);
+        g.element.querySelector<HTMLElement>('[data-row="1"] a')!.focus();
+        press("ArrowDown");
+        expect(document.activeElement).toBe(panel);
+    });
+});

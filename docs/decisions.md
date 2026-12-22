@@ -66,6 +66,7 @@ of the render path are in [invariants.md](invariants.md). They are not repeated 
 | Only the user's sort, search and filter scroll to the focused cell | `setRows()` keeps the scroll position | 81 |
 | `Tab` leaves the grid from the last cell. `tabWraps` keeps it | Somebody without a pointer has to get out | 83 |
 | A key of an input method is not the grid's | — | 83 |
+| A key that comes while an edit is open belongs to the edit. The editor is drawn at once for it, in view | A letter taken for the grid's own ends the edit and replaces what it held | 87 |
 | Sorting has no key, and the page says so | There is no standard one while a header cannot have the focus | 49 |
 | No row elements, so no claim of a complete ARIA grid | They would cost every scrolled row its few node moves | 49 |
 | One id, on the focused cell alone | An id per cell is a write per scrolled cell | 83 |
@@ -82,6 +83,9 @@ of the render path are in [invariants.md](invariants.md). They are not repeated 
 | Never write the grid's scroll offset back because the container has another one. Wait for the scroll event first | It undid the scrolls of the user | 16, 35 |
 | The grid draws its own scrollbars, and leaves the wheel to the browser | Only so a drag cannot show an empty frame; the animation of a wheel cannot be imitated | 65 |
 | Measured heights, `followTail` and their observer stay outside the engine's paint | A grid that does not ask for them pays nothing | 34, 84 |
+| `invalidate(fromRow)` takes the difference in the number of rows to be at `fromRow`, and keeps the reader at the same rows | It is all the list can know, and it is right for one change at a time | 87 |
+| A grid that grows with its content is larger than the viewport by a scrollbar on the other axis | The scrollbar would cover the end of the content, where no scroll brings it out | 87 |
+| What the grid writes on a hidden cell is told from what its renderer writes: `display: none !important` | A pooled cell may be hidden twice before it is shown | 87 |
 | A host's height function is asked for every row in every frame, unless it carries a `version` | A stale height is worse than 0.3 ms | 82 |
 | One stylesheet, injected as the **first** one of the page, without `!important` | A rule of the page with the same weight wins | 9 |
 | Every colour is a token that falls back to a `--p-*` one. The script never reads a colour | A change of theme costs no paint | 9 |

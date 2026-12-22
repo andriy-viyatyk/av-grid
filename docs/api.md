@@ -272,6 +272,7 @@ How an editor opens:
 | Double-click | Opens the same way. |
 | `Enter` / `F2` / `grid.startEdit()` | Opens with the **whole value selected**, so the next keystroke replaces it. |
 | Type a printable character | Opens with that character as the value, caret after it. |
+| Any of these keys on a focused cell that is scrolled out of view | Scrolls the cell into view and opens. So does `startEdit()`. |
 | `Escape` | Cancels. |
 | `Enter`, `Tab`, `ArrowUp`, `ArrowDown`, blur | Commits. `Tab` and the vertical arrows then move the focus; the horizontal arrows stay in the text, moving the caret. |
 
@@ -407,7 +408,7 @@ see [What a copy carries](#what-a-copy-carries).
 | `headerHeight` | `number` | `rowHeight` | The header's own height — one header *band*, so with [`group`](#group--two-level-headers) shown the header is `headerHeight * 2`. Set it when tall rows (multi-line cell content) should not drag a one-line header up with them. The default is live: a grid that never sets it follows every later `rowHeight`. Footer rows keep `rowHeight`. |
 | `fitToWidth` | `boolean` | `false` | Keep the grid as wide as its host: no slack after the last column, and no sideways scrolling while the columns fit. Percentage [`width`](#width)s divide the space that is left, as they do without it. **Fixed widths are not stretched**: give one column a percentage, usually `"100%"`, to fill the width. Columns that do not fit scroll. |
 | `cellBorders` | `boolean` | `true` | `false` gives a borderless list look. |
-| `growToHeight` | `string` | — | CSS height cap: the grid grows to its content up to this, instead of filling its parent. |
+| `growToHeight` | `string` | — | CSS height cap: the grid grows to its content up to this, instead of filling its parent. A horizontal scrollbar is part of the height, and within the cap. |
 | `growToWidth` | `string` | — | The same, horizontally. |
 | `overscanRow` | `number` | `4` | Extra rows rendered outside the viewport. |
 | `overscanColumn` | `number` | `1` | Extra columns. |
@@ -1160,7 +1161,8 @@ What the grid does for you, so the snippet above is the whole editor:
 - **Binds `Escape` and `Tab`.** Escape cancels, Tab commits and moves the focus to the next cell.
   Handle either yourself and call `preventDefault()`, and the grid stands aside.
 - **Keeps the grid's keys and clipboard out of it.** Arrow keys move your caret, not the cell
-  focus; `ctrl+C` copies your text, not the cell range.
+  focus; `ctrl+C` copies your text, not the cell range. A key that is pressed before your editor is on
+  screen is sent to it as well.
 - **Tears it down** on commit, on cancel, when the focus leaves the cell, when the row scrolls far
   enough out of view, and on `grid.destroy()`.
 
@@ -1519,7 +1521,7 @@ scrolled out from under an open popover re-anchors it to a different row.
 
 | Method | Returns | Notes |
 |---|---|---|
-| `startEdit(rowIndex, colIndex)` | `void` | Opens with the value selected. No-op when the grid is not `editable`, the column is `readonly`, or the column is a boolean **without an `editor` of its own**. |
+| `startEdit(rowIndex, colIndex)` | `void` | Opens with the value selected, and scrolls the cell into view if it is not on screen. No-op when the grid is not `editable`, the column is `readonly`, or the column is a boolean **without an `editor` of its own**. |
 | `isEditing()` | `boolean` | |
 | `getEdit()` | `CellEdit<R> \| undefined` | The open edit and the value the editor is holding. |
 | `commitEdit()` | `void` | Write and close. |

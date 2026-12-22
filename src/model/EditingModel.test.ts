@@ -129,7 +129,8 @@ function dropdownRows(): HTMLElement[] {
 
 /**
  * A paint with a measurable viewport in force, for the dropdown: its list is built *during*
- * the paint, and a `RenderGrid` that measures zero renders no rows at all.
+ * the paint, and a `RenderGrid` that measures zero renders no rows at all. A key that opens the editor
+ * paints at once, so it wants `withLayout` of its own.
  */
 async function paintWithLayout(g: AVGrid<Row>): Promise<void> {
     const restore = installLayout();
@@ -345,7 +346,7 @@ describe("opening an editor", () => {
     it("gives an options column a dropdown carrying its choices", async () => {
         const g = grid();
         g.focusCell(0, 3);
-        key(g, { key: "F2", code: "F2" });
+        withLayout(() => key(g, { key: "F2", code: "F2" }));
         await paintWithLayout(g);
 
         const select = selectEditor(g);
@@ -586,7 +587,7 @@ describe("committing and cancelling", () => {
     it("a dropdown pick commits immediately", async () => {
         const g = grid();
         g.focusCell(0, 3);
-        key(g, { key: "F2", code: "F2" });
+        withLayout(() => key(g, { key: "F2", code: "F2" }));
         await paintWithLayout(g);
 
         dropdownRows()[1].dispatchEvent(new MouseEvent("click", { bubbles: true }));

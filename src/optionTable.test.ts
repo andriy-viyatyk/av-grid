@@ -161,7 +161,7 @@ describe("everything in one call is checked against what comes with it", () => {
     it("infers the row key from the rows that came with it", () => {
         const grid = create({ getRowKey: (r) => `mine-${r.id}` });
         grid.setOptions({ getRowKey: undefined, rows: [{ uuid: "a" }, { uuid: "b" }] });
-        expect(grid.model.rowKeyAt(1)).toBe("b");
+        expect(grid.model.cellContext(1, 0)!.rowKey).toBe("b");
     });
 
     it("stops when a callback destroys the grid", () => {

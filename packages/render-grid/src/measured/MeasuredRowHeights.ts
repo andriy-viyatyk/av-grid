@@ -76,13 +76,19 @@ export interface MeasuredRowHeightOptions {
 
 export class MeasuredRowHeights {
     /** Committed heights, by row index. What `rowHeight` reads. */
-    private readonly committed: number[] = [];
+    private committed: number[] = [];
+
+    /**
+     * What `invalidate` has left of the committed heights: measured once, for a row that may be another
+     * one now. As good as a guess gets, so it stands until the row is drawn and measured again.
+     */
+    private estimated: number[] = [];
 
     /**
      * The newest measurement for each row, held apart from `committed` until its debounce
      * elapses. Separate so a burst of measurements never moves the geometry mid-burst.
      */
-    private readonly pending: number[] = [];
+    private pending: number[] = [];
 
     /** One debouncer per row, created on demand. */
     private readonly updaters = new Map<number, RowUpdater>();
@@ -117,14 +123,14 @@ export class MeasuredRowHeights {
         // narrower viewport must not be able to produce a row shorter than `minRowHeight`.
         if (hint !== undefined) return this.clamp(hint);
 
-        return this.assumedHeight;
+        return this.estimated[row] ?? this.assumedHeight;
     };
 
     get disposed(): boolean {
         return this.isDisposed;
     }
 
-    /** The committed height for a row, or `undefined` if it has never been measured. */
+    /** The committed height for a row, or `undefined` if it has not been measured. */
     heightOf(row: number): number | undefined {
         return this.committed[row];
     }
@@ -165,10 +171,16 @@ export class MeasuredRowHeights {
     }
 
     /**
-     * Forget the heights from a row down, measured or on their way. They are kept by row index, so
-     * they belong to other rows once rows have been inserted, removed or reordered above.
+     * The heights from a row down are not to be trusted any more, measured or on their way. They are
+     * kept by row index, so they belong to other rows once rows have been inserted, removed or
+     * reordered above.
+     *
+     * They are not thrown away either. Rows without a height all have the same one, and a list that
+     * was scrolled down would be at another place with that. The old heights stay as estimates, moved
+     * by `moved`: how many rows were inserted at `fromRow`, or removed there when it is negative.
+     * None is left behind the last of `rowCount` rows: what is appended there is new.
      */
-    invalidate(fromRow = 0): void {
+    invalidate(fromRow = 0, moved = 0, rowCount = Infinity): void {
         if (this.isDisposed) return;
         const from = Math.max(0, fromRow);
         for (const [row, updater] of this.updaters) {
@@ -176,18 +188,37 @@ export class MeasuredRowHeights {
             updater.cancel();
             this.updaters.delete(row);
         }
-        this.committed.length = Math.min(this.committed.length, from);
-        this.pending.length = Math.min(this.pending.length, from);
+
+        const estimated = this.estimated.slice(0, from);
+        const known = Math.min(
+            Math.max(this.committed.length, this.estimated.length),
+            rowCount - moved,
+        );
+        // A fixed one for the inserted rows: the assumption changes with the next measurement, and
+        // all that is below them would move with it.
+        for (let row = from; row < from + moved; row++) estimated[row] = this.assumedHeight;
+        for (let row = from + Math.max(0, -moved); row < known; row++) {
+            const height = this.committed[row] ?? this.estimated[row];
+            if (height !== undefined) estimated[row + moved] = height;
+        }
+        this.estimated = estimated;
+        this.committed = this.committed.slice(0, from);
+        this.pending = this.pending.slice(0, from);
         this.changes++;
         this.geometry?.update({ fromRow: from });
     }
 
-    /** Commit what has been measured now, without waiting for the rows to settle. */
+    /**
+     * Commit what has been measured now, without waiting for the rows to settle. What is assumed about
+     * the rows nobody has seen stays as it is: with another assumption these rows would move.
+     */
     commitPending(): void {
+        const { lastHeight } = this;
         for (const [row, updater] of this.updaters) {
             updater.cancel();
             if (this.live) this.commit(row);
         }
+        if (lastHeight) this.lastHeight = lastHeight;
     }
 
     dispose(): void {

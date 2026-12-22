@@ -334,7 +334,7 @@ describe("disposal", () => {
 });
 
 describe("invalidate", () => {
-    it("measures the rows on screen again, and forgets the others", async () => {
+    it("measures the rows on screen again at once", async () => {
         const { grid, setRowContentHeight } = track(createGrid());
         for (let row = 0; row < 1000; row++) setRowContentHeight(row, 20 + row);
         grid.model.update({ all: true });
@@ -367,6 +367,103 @@ describe("invalidate", () => {
         expect(grid.heights.heightOf(500)).toBeUndefined();
         // A measurement that was on its way belonged to the row that was there.
         expect(grid.heights.heightOf(501)).toBeUndefined();
+    });
+
+    /** Rows of 20, 30, 40, 50 or 60 px, in a list scrolled to the middle of row 40. */
+    async function reader(over: Partial<MeasuredRowGridOptions> = {}) {
+        const entries = Array.from({ length: 200 }, (_, i) => ({ id: i, height: 20 + (i % 5) * 10 }));
+        const { grid, setRowContentHeight } = track(
+            createGrid({ rowCount: () => entries.length, ...over }),
+        );
+        const measureAll = () => entries.forEach((e, row) => setRowContentHeight(row, e.height));
+        measureAll();
+        for (let row = 0; row < entries.length; row++) {
+            grid.heights.setRowHeight(row, entries[row].height);
+        }
+        grid.heights.commitPending();
+        grid.model.update({ all: true });
+        await nextFrame();
+        grid.scrollElement.scrollTop = 40 * 40 + 7;
+        grid.scrollElement.dispatchEvent(new Event("scroll"));
+        await settle();
+
+        /** Which entry is at the top of the view, and how much of it is above. */
+        const place = () => {
+            const { visible, rowStarts } = grid.model.renderInfo.current;
+            const { top } = visible;
+            const start = (rowStarts as number[])[top];
+            return { id: entries[top].id, into: grid.model.offset.y - start };
+        };
+        return {
+            grid,
+            entries,
+            place,
+            change: (fromRow: number | undefined, change: () => void) => {
+                change();
+                measureAll();
+                grid.invalidate(fromRow);
+            },
+        };
+    }
+
+    for (const [what, fromRow, change] of [
+        ["one row is removed above", 3, (e: any[]) => e.splice(3, 1)],
+        ["many rows are removed above", 0, (e: any[]) => e.splice(0, 25)],
+        ["rows are inserted above", 10, (e: any[]) => e.splice(10, 0, { id: 900, height: 25 }, { id: 901, height: 60 })],
+        ["a row is removed below", 60, (e: any[]) => e.splice(60, 1)],
+        ["a row is inserted in view", 42, (e: any[]) => e.splice(42, 0, { id: 900, height: 25 })],
+    ] as const) {
+        it(`keeps the reader at the same row when ${what}`, async () => {
+            const { grid, entries, place, change: apply } = await reader();
+            expect(place()).toEqual({ id: 40, into: 7 });
+            apply(fromRow, () => change(entries));
+            // Now, and after everything has settled.
+            expect(place()).toEqual({ id: 40, into: 7 });
+            expect(grid.scrollElement.scrollTop).toBe(grid.model.offset.y);
+            await settle();
+            expect(place()).toEqual({ id: 40, into: 7 });
+        });
+    }
+
+    it("goes to the next row when the one at the top is removed itself", async () => {
+        const { entries, place, change } = await reader();
+        change(38, () => entries.splice(38, 5));
+        expect(place()).toEqual({ id: 43, into: 0 });
+    });
+
+    it("stays at the same row number when nobody says where it happened", async () => {
+        const { entries, place, change } = await reader();
+        change(undefined, () => entries.splice(3, 5));
+        expect(place()).toEqual({ id: 45, into: 7 });
+    });
+
+    it("shows what is inserted at the top to a reader who is there", async () => {
+        const { grid, entries, place, change } = await reader();
+        grid.scrollElement.scrollTop = 0;
+        grid.scrollElement.dispatchEvent(new Event("scroll"));
+        await nextFrame();
+        change(0, () => entries.unshift({ id: 900, height: 25 }));
+        expect(place()).toEqual({ id: 900, into: 0 });
+    });
+
+    it("draws every row on screen with its own height before it returns", async () => {
+        const { grid, entries, change } = await reader({ keepCellsAttached: true });
+        for (let i = 0; i < 8; i++) {
+            change(i * 3, () => entries.splice(i * 3, 2));
+            const { visible } = grid.model.renderInfo.current;
+            for (let row = visible.top; row <= visible.bottom; row++) {
+                const cell = grid.root.querySelector<HTMLElement>(`[data-row="${row}"]`)!;
+                expect(cell.style.display).not.toBe("none");
+                expect(cell.style.height).toBe(`${entries[row].height}px`);
+            }
+        }
+    });
+
+    it("takes an emptied list to the top", async () => {
+        const { grid, entries, change } = await reader();
+        change(undefined, () => (entries.length = 0));
+        expect(grid.model.offset.y).toBe(0);
+        expect(grid.heights.rowHeight(5)).not.toBe(20);
     });
 
     it("does nothing after destroy", () => {
@@ -445,6 +542,23 @@ describe("followTail", () => {
         grid.model.update({ rows: [99] });
         await settle();
         expect(max()).toBeGreaterThan(before);
+        expect(el.scrollTop).toBe(max());
+    });
+
+    it("follows on in a list that was emptied while it was hidden", async () => {
+        const { grid, el, max, append, clear } = await tail(100);
+        const size = (height: number, width: number) => {
+            for (const element of [el, grid.root]) giveLayout(element, width, height);
+            grid.model.checkSize();
+        };
+        size(0, 0);
+        clear();
+        await settle();
+        size(VIEW, 400);
+        await settle(); // the container is at 0 now, and nobody has said so
+        append(50);
+        await nextFrame();
+        expect(max()).toBeGreaterThan(0);
         expect(el.scrollTop).toBe(max());
     });
 

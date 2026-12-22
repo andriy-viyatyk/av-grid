@@ -3019,7 +3019,7 @@ describe("another data set in one call", () => {
             columns: [{ key: "city" }],
             rows: [{ city: "Paris" }, { city: "Rome" }],
         });
-        expect(grid.model.rowKeyAt(0)).not.toBe(grid.model.rowKeyAt(1));
+        expect(grid.model.cellContext(0, 0)!.rowKey).not.toBe(grid.model.cellContext(1, 0)!.rowKey);
         expect(warn).not.toHaveBeenCalled();
         warn.mockRestore();
     });
@@ -3060,7 +3060,7 @@ describe("another data set in one call", () => {
             columns: [{ key: "line" }],
             getRowKey: (row: any) => `${row.id}-${row.line}`,
         });
-        expect([grid.model.rowKeyAt(0), grid.model.rowKeyAt(1)]).toEqual(["1-1", "1-2"]);
+        expect([grid.model.cellContext(0, 0)!.rowKey, grid.model.cellContext(1, 0)!.rowKey]).toEqual(["1-1", "1-2"]);
         expect(warn).not.toHaveBeenCalled();
         warn.mockRestore();
     });
@@ -3113,7 +3113,24 @@ describe("a host's getRowKey that repeats", () => {
         grid.setRows([...people]);
         expect(warn).toHaveBeenCalledTimes(1);
         expect(warn.mock.calls[0][0]).toMatch(/`getRowKey` returned "same" for more than one row/);
-        expect(grid.model.rowKeyAt(1)).toBe("same");
+        expect(grid.model.options.getRowKey(grid.getVisibleRows()[1])).toBe("same");
         warn.mockRestore();
+    });
+});
+
+describe("a null among the rows", () => {
+    it("is refused with its place, and the grid keeps the rows it has", () => {
+        const host = document.createElement("div");
+        document.body.append(host);
+        const refused = /`rows\[1\]` is null.*filter/;
+        expect(() => AVGrid.create(host, { rows: [{ a: 1 }, null] })).toThrow(refused);
+        const g = AVGrid.create<any>(host, { rows: [{ a: 1 }] });
+        expect(() => g.setRows([{ a: 2 }, null])).toThrow(refused);
+        expect(() => g.setOptions({ rows: [{ a: 2 }, null] })).toThrow(refused);
+        expect(() => g.addRows([{ a: 2 }, null])).toThrow(refused);
+        expect(() => g.setOptions({ footerRows: [null] })).toThrow(/`footerRows\[0\]` is null/);
+        expect(g.getRows()).toEqual([{ a: 1 }]);
+        g.destroy();
+        host.remove();
     });
 });

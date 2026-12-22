@@ -514,12 +514,7 @@ export class GridInteractions<R> {
         return { row, col };
     }
 
-    /**
-     * The scrolling part of the viewport, in client coordinates — sticky bands excluded.
-     *
-     * The viewport ends where the grid's scrollbars begin, except when it grows with its content
-     * (`growToHeight`, `growToWidth`): then they lie over its edge.
-     */
+    /** The scrolling part of the viewport, in client coordinates — sticky bands excluded. */
     private dataAreaRect(): {
         left: number;
         top: number;
@@ -527,17 +522,12 @@ export class GridInteractions<R> {
         bottom: number;
     } {
         const rect = this.grid.container.getBoundingClientRect();
-        const root = this.root.getBoundingClientRect();
         const { innerSize } = this.grid.model.renderInfo.current;
-        const { scrollBarWidth, scrollBarHeight } = this.grid.model;
         return {
             left: rect.left + innerSize.stickyLeftWidth,
             top: rect.top + innerSize.stickyTopHeight,
-            right:
-                Math.min(rect.right, root.right - scrollBarWidth) - innerSize.stickyRightWidth,
-            bottom:
-                Math.min(rect.bottom, root.bottom - scrollBarHeight) -
-                innerSize.stickyBottomHeight,
+            right: rect.right - innerSize.stickyRightWidth,
+            bottom: rect.bottom - innerSize.stickyBottomHeight,
         };
     }
 
@@ -620,6 +610,7 @@ export class GridInteractions<R> {
      */
     private onKeyDown = (e: KeyboardEvent): void => {
         if (this.fromEditableControl(e.target)) return;
+        if (this.model.models.editing.takeKey(e)) return;
         // Alt+↓ opens the focused column's filter popover — the Excel gesture, and the one
         // way the funnel is reachable without a pointer. Anchored to the column's header
         // when it is on screen, so it lands where a click would have put it.
@@ -1058,10 +1049,5 @@ export class GridInteractions<R> {
     /** The header is grid row 0 — one row, never the viewport. */
     private repaintHeader(): void {
         this.model.update({ rows: [0] });
-    }
-
-    /** Exposed for the shell's `destroy()`; the pool belongs to the grid, not to this class. */
-    get owner(): RenderGrid {
-        return this.grid;
     }
 }

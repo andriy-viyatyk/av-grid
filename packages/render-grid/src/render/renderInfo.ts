@@ -855,6 +855,42 @@ export function calcScrollOffsetX(
     return res;
 }
 
+/** Is a column where it can be seen, between the pinned ones? All of it, or as much as fits. */
+export function isColumnInView(
+    col: number,
+    { input, innerSize, columnLength, columnStarts }: RenderInputPrepared,
+    { x }: RenderPoint,
+): boolean {
+    if (isPinned(col, input.stickyLeft, input.stickyRight, input.columnCount)) return true;
+    return isBetween(
+        getStarts(columnStarts, col) - x,
+        getEnd(columnLength, columnStarts, col) - x,
+        innerSize.stickyLeftWidth,
+        input.size.width - innerSize.stickyRightWidth - input.scrollBarWidth,
+    );
+}
+
+/** The same for a row, between the header and the footer. */
+export function isRowInView(
+    row: number,
+    { input, innerSize, rowLength, rowStarts }: RenderInputPrepared,
+    { y }: RenderPoint,
+): boolean {
+    if (isPinned(row, input.stickyTop, input.stickyBottom, input.rowCount)) return true;
+    return isBetween(
+        getStarts(rowStarts, row) - y,
+        getEnd(rowLength, rowStarts, row) - y,
+        innerSize.stickyTopHeight,
+        input.size.height - innerSize.stickyBottomHeight - input.scrollBarHeight,
+    );
+}
+
+/** Inside a window, or across it for what is larger than the window. Rounded as a browser scrolls. */
+function isBetween(start: number, end: number, from: number, to: number): boolean {
+    if (end - start > to - from) return start < to && end > from;
+    return start > from - 1 && end < to + 1;
+}
+
 /** In one of the two bands that stay put while the rest scrolls? */
 function isPinned(index: number, leading: number, trailing: number, count: number): boolean {
     return index < leading || (index >= count - trailing && index < count);

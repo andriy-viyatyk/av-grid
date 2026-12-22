@@ -490,6 +490,29 @@ describe("an open editor × the rows and columns change", () => {
     });
 });
 
+describe("an editor on its way to a new cell × the rows change again before the paint", () => {
+    it("is not taken to the row that has the cell by then", async () => {
+        const onEdit = vi.fn();
+        const base = rows(300);
+        const g = grid({ rows: base, onEdit });
+        const above = (count: number, id: number): Row[] =>
+            rows(count).map((r) => ({ ...r, id: r.id + id, name: `New ${r.id}` }));
+        typeInto(g, 3, NAME, "typed");
+        g.render.container.scrollTop = 48;
+        g.render.container.dispatchEvent(new Event("scroll"));
+
+        // Ten rows further down the row has no cell yet, and is drawn into a new one.
+        g.setRows([...above(10, 1000), ...base]);
+        g.render.model.updateRenderInfo();
+        g.setRows([...above(500, 2000), ...base]);
+        for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
+
+        expect(document.querySelector(".avg-cell-editor")).toBeNull();
+        expect(onEdit).toHaveBeenCalledTimes(1);
+        expect(onEdit.mock.calls[0][0]).toMatchObject({ rowKey: "4", value: "typed" });
+    });
+});
+
 describe("a custom editor that answers late × the next edit", () => {
     it("changes nothing", () => {
         const contexts: any[] = [];
