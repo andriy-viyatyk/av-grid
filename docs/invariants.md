@@ -69,9 +69,9 @@ An element scrolled out of the window is often *evicted* — removed from the DO
 new coordinate by a different element — and a renderer is never called for an element that is
 merely evicted.
 
-`EditingModel` learned this the expensive way: `releaseCell`, which fires when the editing cell is
-repainted as another coordinate, covers a short scroll and misses a long one, so an open editor was
-left attached to nothing. The fix is to ask the render window on the scroll
+`EditingModel` learned this the expensive way: `releaseCell`, which fires when the cell holding the
+editor is repainted as another coordinate, covers a short scroll and misses a long one, so an open
+editor was left attached to nothing. The fix is to ask the render window on the scroll
 (`onViewportScrolled`) rather than to wait for a paint that will not come.
 
 ### Whatever a renderer returns, the stylesheet has to position it absolutely

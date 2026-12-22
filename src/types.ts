@@ -836,9 +836,13 @@ export type CellEdit<R = any> = {
 export interface EditorContext<R = any> {
     /** The current edit value — the typed character for a type-to-edit, else the cell's value. */
     value: any;
+    /** The row object as it was when the editor opened. */
     row: R;
     column: Column<R>;
-    /** Index into the currently displayed rows (after sorting and filtering). */
+    /**
+     * Index into the displayed rows (after sorting and filtering) when the editor opened. The
+     * editor moves with its row, so this is not where it is later.
+     */
     rowIndex: number;
     colIndex: number;
     rowKey: string;
@@ -851,7 +855,12 @@ export interface EditorContext<R = any> {
      * text — which is what clicking into text means everywhere else on the platform.
      */
     pointerX?: number;
-    /** Record a new value. Marks the edit changed, so a commit is not a no-op. */
+    /**
+     * Record a new value. Marks the edit changed, so a commit is not a no-op.
+     *
+     * This and the three below belong to this edit: called after it has ended, they write nothing
+     * and leave the edit that is open by then alone.
+     */
     setValue: (value: any) => void;
     /** Write the recorded value and close. */
     commit: () => void;
@@ -991,14 +1000,27 @@ export interface DeleteColumnsEvent<R = any> {
     columnKeys: string[];
 }
 
-/** An edit that could not be coerced to the column's type — see `onInvalidEdit`. */
+/**
+ * Why a value was not written — see `onInvalidEdit`.
+ *
+ * - `invalid` — it could not be coerced to the column's type, or `validate` returned `undefined`.
+ * - `rowRemoved` — it was typed into a row that has since been removed from the grid.
+ * - `columnRemoved` — the same, for the column.
+ */
+export type InvalidEditReason = "invalid" | "rowRemoved" | "columnRemoved";
+
+/** A value the user entered and the grid did not write — see `onInvalidEdit`. */
 export interface InvalidEditEvent<R = any> {
     /** What the user actually typed, before coercion. */
     value: any;
+    /** The row as the grid last knew it, when `reason` is `"rowRemoved"`. */
     row: R;
     column: Column<R>;
+    /** Index into the currently displayed rows, `-1` for a row that is not displayed any more. */
     rowIndex: number;
+    /** Index into the displayed columns, `-1` for a column that is not displayed any more. */
     colIndex: number;
+    reason: InvalidEditReason;
 }
 
 // ---------------------------------------------------------------------------

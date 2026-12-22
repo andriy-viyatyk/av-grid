@@ -30,6 +30,7 @@ import { SelectedModel } from "./SelectedModel";
 import { SortColumnModel } from "./SortColumnModel";
 import { StructureModel } from "./StructureModel";
 import { TreeColumnModel } from "./TreeColumnModel";
+import { WriteModel } from "./WriteModel";
 
 export interface AVGridState<R = any> {
     /**
@@ -51,6 +52,7 @@ export class AVGridModels<R> {
     readonly rows: RowsModel<R>;
     readonly selected: SelectedModel<R>;
     readonly focus: FocusModel<R>;
+    readonly write: WriteModel<R>;
     readonly editing: EditingModel<R>;
     readonly copyPaste: CopyPasteModel<R>;
     readonly structure: StructureModel<R>;
@@ -73,6 +75,7 @@ export class AVGridModels<R> {
         this.rows = new RowsModel<R>(model);
         this.selected = new SelectedModel<R>(model);
         this.focus = new FocusModel<R>(model);
+        this.write = new WriteModel<R>(model);
         this.editing = new EditingModel<R>(model);
         this.copyPaste = new CopyPasteModel<R>(model);
         this.structure = new StructureModel<R>(model);
@@ -84,6 +87,8 @@ export class AVGridModels<R> {
 export class AVGridModel<R = any> extends Model<AVGridState<R>> {
     options: ResolvedOptions<R>;
     renderModel: RenderGridModel | null = null;
+    /** Set by `destroy()`. What outlives it — a clipboard answer, a late callback — asks this. */
+    disposed = false;
 
     readonly data: AVGridData<R>;
     readonly events = new AVGridEvents<R>();
@@ -263,6 +268,7 @@ export class AVGridModel<R = any> extends Model<AVGridState<R>> {
     };
 
     override dispose(): void {
+        this.disposed = true;
         this.events.clear();
         this.data.onChange.clear();
         this.renderModel = null;

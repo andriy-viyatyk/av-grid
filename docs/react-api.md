@@ -158,7 +158,7 @@ Everything the wrapper does on a commit is one of these three.
 
 | Lane | Prop | What the wrapper does |
 |---|---|---|
-| 1 | `rows` | A new array reference → `grid.setRows(rows)`. Scroll position is kept and no cell element is torn down. Same reference → nothing at all. |
+| 1 | `rows` | A new array reference → `grid.setRows(rows)`. Scroll position is kept and no cell element is torn down. Same reference → nothing at all. An open editor stays open and follows its row by key; if the new array lacks the row, the edit is cancelled and `onInvalidEdit` gets the text with a `reason`. |
 | 2 | The callbacks | **Never diffed, never re-sent.** One stable proxy per callback is installed at `create()` and forwards to whatever the prop holds *now*, return value included. |
 | 3 | Everything else | `Object.is` against the previous commit. One `setOptions()` per commit, carrying only the keys that changed. A prop that **disappeared** is sent as `undefined`, which resets that option to its default. |
 
@@ -334,7 +334,8 @@ are safe places to mount a real React component, and `av-grid/react` ships an ad
 import { reactEditor, reactFilterBody } from "av-grid/react";
 
 // A component as a cell editor — ctx is the grid's EditorContext:
-// ctx.setValue(v) records, ctx.commit() / ctx.cancel() end the edit.
+// ctx.setValue(v) records, ctx.commit() / ctx.cancel() end the edit. All of them belong to this
+// one edit: called later, after an await, they cannot touch the next one.
 { key: "city", editor: reactEditor((ctx) => <CityEditor ctx={ctx} />) }
 
 // A component as a filter popover body. Call setValue on every change (an onChange,

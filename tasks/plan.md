@@ -33,6 +33,7 @@ decision logs in `plan-done-01.md` … `plan-done-19.md`** — every one of them
 | 76 | The first click on an element returned by `render`, in a row that is not selected yet, reaches `onCellClick`: a repaint keeps an equal render node instead of replacing it | ✅ Done |
 | 77 | The engine as its own package, `av-render-grid`, built and published from this repo; `av-grid` depends on it | ✅ Implemented — not yet released (next: `npm version minor` → 2.15.0; the engine's first publish is manual, see `docs/releasing.md`) |
 | 78 | Code review 2026-12-22, step 1: stop the data loss. Eleven defect fixes in pasting, cutting, editing, stored filters, row keys and column changes | ✅ Implemented — not yet released (a patch: 2.15.2) |
+| 79 | Code review 2026-12-22, step 2: writes go to the right cell. An edit session addressed by key, one batch for every multi-cell write, and a clear end for the held row order | ✅ Implemented — not yet released |
 
 ## Task 77 — the engine as its own package
 
@@ -226,6 +227,34 @@ freeze, the clipboard table and the options table are later steps and were left 
 checkbox column, typing `12a`, `12` and nothing into a number column, Delete, and `cut()` with a
 stubbed `execCommand` that fails and one that works. The system clipboard was not used.
 
+## Task 79 — writes go to the right cell (code review, step 2)
+
+**From the review of 2026-12-22, roadmap item 2:** R1, R2 and R3, which remove AVG-B1, B5, B7, B13,
+B24, B44 and B59 and keep B6 and B16 fixed by structure. They had one cause: a cell was remembered
+by its *position*, and host code or a data change moved it before the value was written.
+
+| Part | What it is now |
+|---|---|
+| `RowsModel` + `RowCarry` | The one owner of "where is this row now". A `RowRef` is a row somebody remembers; tracked, it follows the row through every change or is marked `gone`. The held order has a stated start and end |
+| `WriteModel` (new) | Every write into a cell. A batch names its rows and columns before the first `onEdit`, holds the order, skips rows that were removed, stops when the grid is destroyed, and repaints once at the end, also after a throw |
+| `EditingModel` | One `EditSession` per edit: a tracked row, a column key, the editor, and an `EditorContext` bound to it. `settle()` decides about it after every change of rows or columns |
+
+**New public surface:** `InvalidEditEvent.reason` (`"invalid" | "rowRemoved" | "columnRemoved"`), and
+its type `InvalidEditReason`. Nothing else.
+
+`src/overlaps.test.ts` holds the scenario table (R10): an open editor, a batch, a cut or paste that
+waits for the clipboard, and a filter popover × new rows, fewer rows, another order, other columns, a
+callback that throws, and `destroy()`. 95 of its scenarios fail on the code before this task.
+
+**Verified:** typecheck, the full suite and the build; in headless Edge with synthetic events: rows
+replaced and re-sorted under an open text editor and an open dropdown (it keeps its row, the focus and
+the caret, and no `blur` reaches it), then a commit; Delete and paste in a sorted, filtered grid whose
+host replaces its rows in `onEdit`; new rows and another data set after an edit. The same page fails on
+the build before this task. Timed at 100,000 rows: Delete over three columns 68 ms, and 92 ms sorted,
+where it was quadratic before (3.1 s at 10,000 rows, now 10 ms); `setRows()` with rebuilt rows while the
+order is held 57 ms against 21 ms, because it now finds what is new and what is gone. No render-path
+file changed except where `DataCell` hands the editor over.
+
 ## Decision log
 
 | Decision | Why | Cost / notes |
@@ -323,3 +352,12 @@ stubbed `execCommand` that fails and one that works. The system clipboard was no
    contents — so a host that wants one has no way to ask. If added, it lands on the same line as
    task 61's `removeAttribute("title")` and the fix becomes *set or remove*, exactly as the header
    does it. Not asked for — ask before adding.
+| 79.1 — a removed row or column ends its open edit; what was typed goes to `onInvalidEdit` with a `reason`. Nothing typed, nothing reported | The review's D1. The text is the user's and exists nowhere else, so a host must be able to show it; an untouched editor has nothing to lose. The index of what was removed is `-1` | `deleteRows` / `deleteColumns` no longer cancel every open edit silently: an editor on another row stays open unless the call moves the focus |
+| 79.2 — a cell that is only *hidden* (search, filter, `hidden`) takes the value; a column that became `readonly` does not | Hidden is the same case as scrolled out of view, which always committed. A read-only column is the same as `editable: false`, which always cancelled | — |
+| 79.3 — an editor follows its row to another position, with the focus and the caret | With the row known by key, closing it on every live update would commit half-typed text each time. Moving a focused input in the document blurs it, so the blur is stopped at the editor's element until the paint is over | A custom editor sees a second `focus` event, never the `blur` |
+| 79.4 — the edit is settled *after* the change is complete, not from inside `validateFocus` | Settling may run `onEdit` or `onInvalidEdit`, and a host answers those with `setRows()` — inside a half-finished change event | When a data change closes an edit, `onFocusChange` and `onVisibleRowsChange` now come before `onEdit`. For edits the user ends nothing changed |
+| 79.5 — a row rebuilt inside its own `onEdit` is recognised by its position, and only when every other row stands where it stood | `rows.map((r) => (r === e.row ? { ...r, name } : r))` on rows without an id is the commonest host there is, and it worked by position before. Anywhere else position is not evidence: rows that were all rebuilt without ids end the edit | The held order uses the same rule for all rows reported since it froze, since a wrong guess there only misplaces a row |
+| 79.6 — the host's own version of a value stands: when `onEdit` replaced the row and its cell no longer holds the previous value, the grid does not write over it | As before, when the grid wrote into the old object and the new one was shown. When the new object still holds the *previous* value, the grid now writes into it; before, the edit was lost | — |
+| 79.7 — while the order is held: known rows keep their place, gone ones go, new ones are filtered and come last in a grid that sorts, and in the host's own place in one that does not | The review said "at the end" for both. Without a sort the order is the host's anyway, and a tree that expands a node under a search needs its children below their parent | `onVisibleRowsChange` fires for these changes; it did not while the order was held |
+| 79.8 — `paste()` pastes into the cells selected at the call, as `cut()` clears them | Both can wait on a permission prompt, and the review's argument for cut holds for paste | An `onEdit` that throws now rejects the promise of `paste()`, as it always did for `cut()`; it used to resolve `false` |
+| 79.9 — a blank trailing row the *host* wrote into is not taken back | Found on the way: with `onEdit` returning `false` the grid never learned that the row had been typed in, and deleted it when the focus left | The cell is compared when the row would be dropped, so a refused edit still lets the row go |

@@ -139,8 +139,8 @@ export interface AVGridOptions<R = any> {
      *
      * Per-column opt-outs: `readonly: true` on a column, and any status column (the checkbox).
      *
-     * **The grid writes the value into the row object** (`row[column.key] = value`) and then
-     * calls `onEdit`. That is the behaviour an agent expects from `editable: true` alone — the
+     * **The grid writes the value into the row object** (`row[column.key] = value`), after asking
+     * `onEdit`. That is the behaviour an agent expects from `editable: true` alone — the
      * reference edited nothing without a callback, which reads as a broken grid. Return `false`
      * from `onEdit` to keep the write from happening and own the update yourself.
      */
@@ -150,13 +150,17 @@ export interface AVGridOptions<R = any> {
      * A cell was edited. Fires once per committed cell, *before* the value is written, so
      * returning `false` rejects it.
      *
-     * A range delete or a boolean toggle across a selection fires this once per cell.
+     * A range delete or a boolean toggle across a selection fires this once per cell. The rows may
+     * be replaced in here, with `grid.setRows()`: the cells still to come are known by row key and
+     * column key, not by position.
      */
     onEdit?: ((edit: CellEditEvent<R>) => void | boolean) | undefined;
 
     /**
-     * An edit was rejected because the value could not be coerced to the column's type — the
-     * usual case is a value that is not one of the column's `options`.
+     * What the user entered was not written. `reason` says why: the value could not be coerced to
+     * the column's type (`"invalid"` — usually a value that is not one of the column's `options`),
+     * or its row or column was removed while the editor was open (`"rowRemoved"`,
+     * `"columnRemoved"`), and `value` is then the only copy of what was typed.
      *
      * This is where the reference called `beep()` from Persephone's audio utility. A library
      * should not make noise uninvited, so the sound is the host's to make: the default is to do
@@ -678,7 +682,10 @@ export interface AVGridOptions<R = any> {
     initialScroll?: { top: number; left: number } | undefined;
     /** Called after scroll events that the visible grid acts on. */
     onScrollChange?: ((scroll: { scrollTop: number; scrollLeft: number }) => void) | undefined;
-    /** Fires when the set of displayed rows changes — a sort, a filter, or `setRows()`. */
+    /**
+     * Fires when the set of displayed rows changes — a sort, a filter, or `setRows()`, also while an
+     * edit holds the row order still.
+     */
     onVisibleRowsChange?: ((rows: readonly R[]) => void) | undefined;
 
     /**

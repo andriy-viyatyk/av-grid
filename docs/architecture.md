@@ -61,13 +61,15 @@ av-grid/
             AVGridData.ts        ← derived data + batched change events
             AVGridEvents.ts      ← the internal event bus
             CopyPasteModel.ts    ← copy/cut/paste, on the native clipboard events
+            WriteModel.ts        ← every write into a cell: one batch, its cells named before the first value
             ColumnsModel.ts      ← visible columns, resize, reorder
-            RowsModel.ts         ← filter → sort pipeline
+            RowsModel.ts         ← filter → sort pipeline; holding the order during an edit; `RowRef`, a row remembered across changes
+            RowCarry.ts          ← which row of a new row set is the row known before
             FiltersModel.ts      ← which filters are applied, and their persistence
             SortColumnModel.ts   ← sort state and its comparator
             FocusModel.ts        ← focus, keyboard nav, range selection
             SelectedModel.ts     ← row selection, by row key
-            EditingModel.ts      ← in-cell editing: open, commit, cancel, validate
+            EditingModel.ts      ← in-cell editing: one session per edit, addressed by key
             StructureModel.ts    ← rows and columns added and deleted
         view/                    ← the DOM, rewritten rather than transliterated
             ContextMenu.ts       ← what right-click offers, and the two hooks that change it

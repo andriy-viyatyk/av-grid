@@ -27,7 +27,8 @@
  * 1. **Adding while sorted or filtered freezes the row order.** A blank row inserted into a
  *    sorted grid sorts to wherever an empty field belongs — usually the top or the bottom,
  *    never where the user put it — and a filtered grid drops it outright, so the user clicks
- *    *add row* and nothing appears. `freezeRows()` holds the order until the sort changes.
+ *    *add row* and nothing appears. `freezeRows()` holds the order until the sort,
+ *    the search or a filter changes.
  * 2. **The index is a display index.** Everything public in this library counts displayed rows;
  *    `sourceIndex` translates once, at the boundary.
  * 3. **A deleted row is deselected.** Its key would otherwise sit in the checkbox selection
@@ -57,6 +58,13 @@ export class StructureModel<R> {
      * effect ran.
      */
     private addingTrailingRow = false;
+
+    /** Edits of the blank trailing row whose write was left to the host. */
+    private newRowReports: Array<{
+        rowKey: string;
+        key: keyof R | string;
+        previousValue: unknown;
+    }> = [];
 
     constructor(model: AVGridModel<R>) {
         this.model = model;
@@ -154,8 +162,9 @@ export class StructureModel<R> {
      * to notice it and press ctrl+Delete; the reference deletes it, and this is that effect —
      * `EffectsModel`'s `useEffect([focus])` — called from the one place the focus can move.
      *
-     * `newRowKey` is the temporary mark: `addTrailingRow` sets it, `editCellAt` clears it on the
-     * first write, so a row still carrying it has never been edited.
+     * `newRowKey` is the temporary mark: `addTrailingRow` sets it, `newRowWritten` clears it on the
+     * first write, so a row still carrying it has never been edited by the grid. A host that owns
+     * its writes may have written into it all the same — see `newRowReported`.
      */
     dropUntouchedTrailingRow = (): void => {
         const newRowKey = this.model.data.newRowKey;
@@ -175,6 +184,11 @@ export class StructureModel<R> {
         const { rows, minRow } = this.model.models.focus.selectedCount;
         if (rows > 0 && index >= minRow && index < minRow + rows) return;
 
+        if (this.hostWroteNewRow(this.model.data.rows[index])) {
+            this.newRowWritten(newRowKey);
+            return;
+        }
+
         // Cleared *before* the delete rather than by it: `deleteRows` moves the focus, which
         // comes back through here, and this mark is the only thing that says there is work to
         // do. The reference clears it first for the same reason.
@@ -182,6 +196,36 @@ export class StructureModel<R> {
         this.model.data.change();
         this.deleteRows([newRowKey]);
     };
+
+    /**
+     * A value was written into a row. A blank row that has been typed into is no longer *the*
+     * blank row, so navigating off the end of the grid may offer another.
+     */
+    newRowWritten = (rowKey: string): void => {
+        if (this.model.data.newRowKey !== rowKey) return;
+        this.model.data.newRowKey = undefined;
+        this.model.data.change();
+    };
+
+    /**
+     * `onEdit` returned `false` for a cell. That is a refusal, or a host that writes the value
+     * itself — now, or when its own state comes back round. Nobody says which, so the cell is
+     * looked at again when the row would be dropped.
+     */
+    newRowReported = (rowKey: string, column: Column<R>, previousValue: unknown): void => {
+        if (this.model.data.newRowKey !== rowKey) return;
+        this.newRowReports.push({ rowKey, key: column.key, previousValue });
+    };
+
+    private hostWroteNewRow(row: R): boolean {
+        const { newRowKey } = this.model.data;
+        const reports = this.newRowReports;
+        this.newRowReports = [];
+        return reports.some(
+            (r) =>
+                r.rowKey === newRowKey && !Object.is((row as any)[r.key], r.previousValue),
+        );
+    }
 
     /** Delete rows by key. Returns whether anything went. */
     deleteRows = (rowKeys: string[], withFocus = false): boolean => {
@@ -212,11 +256,8 @@ export class StructureModel<R> {
         // Read before the rows go, so the focus can land where the deleted block was.
         const { minRow, minCol } = this.model.models.focus.selectedCount;
 
-        // An open editor on a row that is about to stop existing would commit into it on blur.
-        if (this.model.models.editing.isEditing) {
-            this.model.models.editing.cancelEdit();
-        }
-
+        // An open editor on one of these rows is closed by `updateRows` below, which finds that
+        // its row is gone. An editor on any other row stays open.
         this.model.options.rows = kept;
         if (this.model.data.newRowKey && keys.has(this.model.data.newRowKey)) {
             this.model.data.newRowKey = undefined;
@@ -317,8 +358,6 @@ export class StructureModel<R> {
         ) {
             return false;
         }
-
-        if (this.model.models.editing.isEditing) this.model.models.editing.cancelEdit();
 
         this.model.models.columns.setColumns(
             existing.filter((c) => !keys.has(String(c.key))),

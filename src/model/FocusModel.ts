@@ -431,6 +431,7 @@ export class FocusModel<R> {
      */
     private applyFocus(
         updater: (previous: CellFocus<R> | undefined) => CellFocus<R> | undefined,
+        cause: "user" | "data" = "user",
     ): void {
         const previous = this._focus;
         const next = updater(previous);
@@ -448,8 +449,9 @@ export class FocusModel<R> {
         this.markChanged(oldRanges, this.ranges);
         // An open editor belongs to the cell it was opened on. This is the reference's
         // `useModel()` effect, called from the one place the focus can actually move instead of
-        // on every React render.
-        this.model.models.editing.onFocusMoved();
+        // on every React render. Not when it was the *data* that moved: the editor follows its own
+        // row and column then, and `EditingModel.settle` decides about it once the change is done.
+        if (cause === "user") this.model.models.editing.onFocusMoved();
         this.model.options.onFocusChange?.(next);
         // Last, so the host has seen the new focus before the row that the focus just left
         // disappears from under it. Does nothing unless an untouched trailing row exists.
@@ -713,7 +715,7 @@ export class FocusModel<R> {
                     colEnd: colIndex,
                 },
             };
-        });
+        }, "data");
     };
 
     // -----------------------------------------------------------------------

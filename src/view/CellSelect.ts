@@ -355,6 +355,11 @@ export function createCellSelect<R>(ctx: EditorContext<R>): MountedCellEditor {
         leave();
     }
 
+    /** The grid gives the focus back after moving the editor to where its row is displayed now. */
+    function onFocus(): void {
+        if (popover.isOpen) popover.reposition();
+    }
+
     /** A press on a row, the list's padding or its scrollbar must not take the focus. */
     function keepFocus(e: Event): void {
         e.preventDefault();
@@ -373,6 +378,7 @@ export function createCellSelect<R>(ctx: EditorContext<R>): MountedCellEditor {
     input.addEventListener("input", onInput);
     input.addEventListener("keydown", onKeyDown);
     input.addEventListener("blur", onBlur);
+    input.addEventListener("focus", onFocus);
     element.addEventListener("pointerdown", stop);
     element.addEventListener("dblclick", stop);
     caret.addEventListener("mousedown", onCaretDown);
@@ -426,6 +432,7 @@ export function createCellSelect<R>(ctx: EditorContext<R>): MountedCellEditor {
         destroy: () => {
             disposed = true;
             input.removeEventListener("blur", onBlur);
+            input.removeEventListener("focus", onFocus);
             input.removeEventListener("input", onInput);
             input.removeEventListener("keydown", onKeyDown);
             element.removeEventListener("pointerdown", stop);

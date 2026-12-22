@@ -40,9 +40,20 @@
  * the focus would close the edit that owns it. So the policy belongs to whichever editor can say
  * what leaving it means. What the model does guarantee is that focus leaving the *cell* commits —
  * `onFocusMoved` — which is a different event and one no editor can get wrong.
+ *
+ * ### One session per edit, and it knows its cell by key
+ *
+ * The rows and the columns can change under an open editor: a live update, the React `rows` prop,
+ * a sort. So an edit is an `EditSession` that holds its row as a tracked `RowRef` and its column by
+ * key; where they are displayed is looked up, never remembered. The editor follows its row, and a
+ * commit writes into the row the edit began in. When that row or column is gone there is nothing to
+ * write into, and what was typed is reported through `onInvalidEdit` with a `reason`.
+ *
+ * The session is also what an `EditorContext` is bound to. An editor that answers late — after a
+ * server lookup, say — talks to a session that is over, and changes nothing.
  */
 
-import { defaultValidate, gridBoolean, isChromeColumn } from "../gridUtils";
+import { gridBoolean } from "../gridUtils";
 import type {
     CellEdit,
     CellEditor,
@@ -52,6 +63,8 @@ import type {
     MountedCellEditor,
 } from "../types";
 import type { AVGridModel } from "./AVGridModel";
+import type { RowRef } from "./RowsModel";
+import type { ColumnRef } from "./WriteModel";
 
 /** Left untyped on purpose: `CellEdit<any>` widens `columnKey` to `keyof any`, which no
  *  `CellEdit<R>` accepts. The empty strings are what "no edit" means everywhere here. */
@@ -66,6 +79,22 @@ const NO_EDIT = {
 /** Keys that open an editor on the focused cell rather than doing something else. */
 const OPEN_KEYS = new Set(["Enter", "NumpadEnter", "F2"]);
 
+/** One open edit, from `openEdit` to `closeEdit`. The value typed so far is `state.cellEdit`. */
+interface EditSession<R> {
+    readonly row: RowRef<R>;
+    readonly column: ColumnRef;
+    /** The column as it was when the edit began, for the report when it is removed. */
+    readonly openedOn: Column<R>;
+    /** Built by the first paint of the cell. */
+    editor?: MountedCellEditor;
+    /** Has the editor been in a cell? The first mount focuses it, a later one gives it back. */
+    mounted: boolean;
+    /** Set from the moment a paint takes the editor out of its cell until the paint is over. */
+    moving: boolean;
+    /** Stop following the row, and let the row order go. */
+    readonly release: () => void;
+}
+
 export class EditingModel<R> {
     readonly model: AVGridModel<R>;
 
@@ -75,12 +104,7 @@ export class EditingModel<R> {
      */
     createEditor?: (ctx: EditorContext<R>) => MountedCellEditor;
 
-    private editor?: MountedCellEditor;
-    /** The coordinates the open editor belongs to, so a repaint can recognise its own cell. */
-    private editRow = -1;
-    private editCol = -1;
-    /** Set while `closeEdit` runs, so the blur it causes does not re-enter it. */
-    private closing = false;
+    private session?: EditSession<R>;
 
     constructor(model: AVGridModel<R>) {
         this.model = model;
@@ -93,13 +117,8 @@ export class EditingModel<R> {
     // Reading
     // -----------------------------------------------------------------------
 
-    /**
-     * The coordinates are the flag: they are set together in `openEdit` and cleared together in
-     * `closeEdit`, so this is one integer comparison. It is read once per cell per paint, which
-     * is why it does not go and look at the state object.
-     */
     get isEditing(): boolean {
-        return this.editRow >= 0;
+        return this.session !== undefined;
     }
 
     /** The open edit, or `undefined`. The value is what the editor holds, not what the row does. */
@@ -108,20 +127,17 @@ export class EditingModel<R> {
     }
 
     /**
-     * Is *this* cell the one being edited? Called once per cell per paint while an edit is
-     * open, so it compares two integers rather than resolving keys.
+     * Is *this* cell the one being edited? Called once per cell per paint, so a grid with nothing
+     * open answers on one comparison, and only the cells of the edited row look at a column.
      */
     isEditingCell = (dataRow: number, colIndex: number): boolean =>
-        dataRow === this.editRow && colIndex === this.editCol && this.editRow >= 0;
+        this.session !== undefined &&
+        dataRow === this.session.row.index &&
+        String(this.model.data.columns[colIndex]?.key) === this.session.column.key;
 
     /** Can this column be edited at all? Status columns are chrome, not data. */
-    canEdit(column: Column<R> | undefined): boolean {
-        return Boolean(
-            this.model.options.editable &&
-                column &&
-                !column.readonly &&
-                !isChromeColumn(column),
-        );
+    canEdit(column: Column<R> | undefined): column is Column<R> {
+        return this.model.models.write.canEdit(column);
     }
 
     /**
@@ -160,19 +176,36 @@ export class EditingModel<R> {
         openedBy: EditOrigin = initial !== undefined ? "typing" : "key",
         pointerX?: number,
     ): void => {
+        const { rows, write } = this.model.models;
+        const { rows: refs, columns } = write.block([dataRow, dataRow], [colIndex, colIndex]);
         const column = this.model.data.columns[colIndex];
-        const row = this.model.data.rows[dataRow];
-        if (row === undefined || !this.canEdit(column)) return;
+        if (!refs.length || !this.canEdit(column)) return;
         if (this.togglesInsteadOfEditing(column)) return;
 
-        if (this.isEditing) this.closeEdit(true, false);
+        // Followed from here on: closing the edit before this one runs host code, and the row
+        // asked for may be somewhere else afterwards.
+        const row = refs[0];
+        const untrack = rows.track(refs);
+        let ready = false;
+        try {
+            if (this.isEditing) this.closeEdit(true, false);
+            // Not when the cell is gone or hidden by now, and not when the host has opened
+            // another edit in there: that one stands.
+            ready =
+                !this.isEditing &&
+                !this.model.disposed &&
+                row.index >= 0 &&
+                this.canEdit(write.resolveColumn(columns[0]).column);
+        } finally {
+            if (!ready) untrack();
+        }
+        if (!ready) return;
 
-        const value =
-            initial !== undefined ? initial : (row as any)[column.key];
+        const value = initial !== undefined ? initial : (row.row as any)[column.key];
 
         this.model.state.update((s) => {
             s.cellEdit = {
-                rowKey: this.model.options.getRowKey(row),
+                rowKey: row.key,
                 columnKey: column.key,
                 value,
                 openedBy,
@@ -180,61 +213,117 @@ export class EditingModel<R> {
                 changed: initial !== undefined,
             };
         });
-        this.editRow = dataRow;
-        this.editCol = colIndex;
-        this.editor = undefined;
 
         // Editing a sorted or filtered column would otherwise move the row out from under the
         // caret on the first keystroke.
-        this.model.models.rows.freezeRows();
+        const releaseOrder = rows.holdOrder();
+        this.session = {
+            row,
+            column: columns[0],
+            openedOn: column,
+            mounted: false,
+            moving: false,
+            release: () => {
+                untrack();
+                releaseOrder();
+            },
+        };
 
-        this.markCell(dataRow, colIndex);
+        this.model.update({
+            cells: [
+                {
+                    row: this.model.dataRowToGridRow(row.index),
+                    col: write.resolveColumn(columns[0]).index,
+                },
+            ],
+        });
     };
 
     /**
      * Close the editor, writing the value first when `commit` is true.
      *
      * `focusGrid` is false when the close was caused by focus going somewhere else already —
-     * stealing it back would fight the click that caused it.
+     * stealing it back would fight the click that caused it. An editor that is closed while it still
+     * *has* the focus passes true, or the focus would fall to the page and the grid would go deaf.
      *
-     * Host code runs in here — a custom editor's `destroy`, then `validate`, `onInvalidEdit` and
-     * `onEdit` — and any of it can throw. The error reaches the host, but the edit is closed all
-     * the same: one left half closed could never be committed or cancelled again. A `destroy` that
-     * throws does not cost the user the typed value either; it is written first.
+     * The session ends on the first line, before any host code runs: a custom editor's `destroy`,
+     * then `validate`, `onInvalidEdit` and `onEdit`. Whatever those throw or call back into, the
+     * edit is over — one left half closed could never be committed or cancelled again. A `destroy`
+     * that throws does not cost the user the typed value either; it is written all the same.
      */
     closeEdit = (commit: boolean, focusGrid = true): void => {
-        if (!this.isEditing || this.closing) return;
-        this.closing = true;
-
+        const session = this.session;
+        if (!session) return;
+        this.session = undefined;
         const edit = this.model.state.get().cellEdit as CellEdit<R>;
-        const dataRow = this.editRow;
-        const colIndex = this.editCol;
 
         try {
             try {
-                this.detachEditor();
+                this.detachEditor(session);
             } finally {
                 this.model.state.update((s) => {
                     s.cellEdit = { ...NO_EDIT };
                 });
-                this.editRow = -1;
-                this.editCol = -1;
-
-                // Silent, because the `markRow` below covers it — the editor is leaving this cell
-                // and the value is arriving in it, and that is one repaint, not two.
-                if (commit && edit.changed) {
-                    this.editCellAt(dataRow, colIndex, edit.value, true);
-                }
+                if (commit && edit.changed) this.writeEdit(session, edit.value);
             }
         } finally {
-            // The row rather than the cell even when nothing was committed: one repaint either
-            // way, and getting it wrong on the commit path is what left computed columns stale.
-            this.markRow(dataRow);
-            this.closing = false;
-
-            if (focusGrid) this.model.focusGrid();
+            // The row even when nothing was committed: the editor is leaving the cell.
+            this.model.models.write.markRows([session.row]);
+            try {
+                session.release();
+            } finally {
+                if (focusGrid && !this.isEditing) this.model.focusGrid();
+            }
         }
     };
+
+    /** Write what was typed into the cell the edit began in, or say why that is impossible. */
+    private writeEdit(session: EditSession<R>, value: any): void {
+        const { write } = this.model.models;
+        const { column, index } = write.resolveColumn(session.column);
+        if (session.row.gone || !column) {
+            write.reportInvalid({
+                value,
+                row: session.row.row,
+                column: column ?? session.openedOn,
+                rowIndex: session.row.index,
+                colIndex: index,
+                reason: session.row.gone ? "rowRemoved" : "columnRemoved",
+            });
+            return;
+        }
+        write.writeCells({ rows: [session.row], columns: [session.column] }, () => value);
+    }
+
+    /**
+     * The rows or the columns changed. Called once the change is complete.
+     *
+     * An editor whose cell is still displayed stays open: it follows its row and column. One whose
+     * cell is not displayed any more closes. Hidden by a search, a filter or `hidden`, the value is
+     * committed, exactly as when the cell is scrolled out of view. Removed, it is reported. And a
+     * column that has become read-only does not take the value, as with `editable: false`.
+     */
+    settle = (): void => {
+        const session = this.session;
+        if (!session) return;
+
+        const { row } = session;
+        const { column, index } = this.model.models.write.resolveColumn(session.column);
+        if (row.index < 0 || index < 0) {
+            this.closeEdit(true, this.editorHasFocus(session));
+        } else if (!this.canEdit(column)) {
+            this.closeEdit(false, this.editorHasFocus(session));
+        } else if (this.edit?.rowKey !== row.key) {
+            this.model.state.update((s) => {
+                if (s.cellEdit) s.cellEdit = { ...s.cellEdit, rowKey: row.key };
+            });
+        }
+    };
+
+    private editorHasFocus(session: EditSession<R>): boolean {
+        const element = session.editor?.element;
+        return Boolean(element?.contains(element.ownerDocument.activeElement));
+    }
 
     /** Commit and close. The public `grid.commitEdit()`. */
     commitEdit = (): void => this.closeEdit(true);
@@ -245,17 +334,16 @@ export class EditingModel<R> {
      * The cell focus moved. An open editor belongs to the cell it was opened on, so it commits.
      *
      * This is the reference's `useModel()` effect, called explicitly from `FocusModel` instead
-     * of running on every React render.
+     * of running on every React render. Only for a focus somebody moved: when the rows moved under
+     * it, `settle` decides.
      */
     onFocusMoved = (): void => {
-        if (!this.isEditing) return;
+        if (!this.session) return;
         const focus = this.model.models.focus.focus;
-        const edit = this.model.state.get().cellEdit;
-        if (!edit) return;
         if (
             focus &&
-            focus.columnKey === edit.columnKey &&
-            focus.rowKey === edit.rowKey
+            String(focus.columnKey) === this.session.column.key &&
+            focus.rowKey === this.session.row.key
         ) {
             return;
         }
@@ -266,118 +354,18 @@ export class EditingModel<R> {
     // Writing values
     // -----------------------------------------------------------------------
 
-    /**
-     * Validate, report and write one cell.
-     *
-     * Returns whether anything was written. `silent` suppresses the repaint so a bulk caller —
-     * a range delete, a boolean toggle over a selection — can mark once at the end instead of
-     * building a dirty set the size of the selection.
-     */
-    editCellAt = (
-        dataRow: number,
-        colIndex: number,
-        rawValue: any,
-        silent = false,
-    ): boolean => {
-        const column = this.model.data.columns[colIndex];
-        const row = this.model.data.rows[dataRow];
-        if (row === undefined || !this.canEdit(column)) return false;
-
-        const previousValue = (row as any)[column.key];
-
-        const value = column.validate
-            ? column.validate(column, row, rawValue)
-            : this.coerce(column, row, rawValue, previousValue);
-
-        // `defaultValidate` returns undefined for a value that is not one of the column's
-        // options — the one case the reference beeped at. Clearing a cell passes undefined in
-        // deliberately, and is not a rejection.
-        if (value === undefined && rawValue !== undefined && rawValue !== "") {
-            this.model.options.onInvalidEdit?.({
-                value: rawValue,
-                row,
-                column,
-                rowIndex: dataRow,
-                colIndex,
-            });
-            return false;
-        }
-
-        if (previousValue === value) return false;
-
-        const accepted = this.model.options.onEdit?.({
-            value,
-            previousValue,
-            row,
-            column,
-            columnKey: String(column.key),
-            rowKey: this.model.options.getRowKey(row),
-            rowIndex: dataRow,
-            colIndex,
-        });
-        // Only an explicit `false` rejects: a callback that returns nothing is the common case.
-        if (accepted === false) return false;
-
-        this.model.models.rows.freezeRows();
-        (row as any)[column.key] = value;
-
-        // A blank row that has been typed into is no longer *the* blank row, so navigating off
-        // the end of the grid may offer another. See `StructureModel.addTrailingRow`.
-        if (this.model.data.newRowKey === this.model.options.getRowKey(row)) {
-            this.model.data.newRowKey = undefined;
-            this.model.data.change();
-        }
-
-        if (!silent) this.markRow(dataRow);
-        return true;
+    /** Validate, report and write one displayed cell. Returns whether anything was written. */
+    editCellAt = (dataRow: number, colIndex: number, rawValue: any): boolean => {
+        const { write } = this.model.models;
+        const cell = write.block([dataRow, dataRow], [colIndex, colIndex]);
+        return write.writeCells(cell, () => rawValue);
     };
 
-    /**
-     * `defaultValidate`, plus one thing the reference did not do: a column with no declared
-     * `dataType` whose cell *held* a number keeps holding one.
-     *
-     * An editor always hands back a string. Without this, one edit turns a numeric column into
-     * a column of strings — after which it sorts lexicographically ("10" before "9"), aligns
-     * left, and formats differently, all from a change the user cannot see. The reference lived
-     * with that because Persephone's grids declare their types; a grid whose columns are
-     * inferred cannot afford to.
-     *
-     * Only when the string really is a number: "n/a" typed into a number cell stays "n/a",
-     * which is what a host that wanted a free-text column would expect.
-     */
-    private coerce(column: Column<R>, row: R, raw: any, previous: any): any {
-        if (
-            column.dataType === undefined &&
-            typeof previous === "number" &&
-            typeof raw === "string" &&
-            raw.trim() !== "" &&
-            Number.isFinite(Number(raw))
-        ) {
-            return Number(raw);
-        }
-        return defaultValidate(column, row, raw);
-    }
-
-    /**
-     * Clear every editable cell in the selection — the Delete key.
-     *
-     * One `{ all: true }` at the end rather than a dirty set per cell: `all` repaints what is on
-     * screen, which for a selection of any size is the cheaper of the two.
-     */
+    /** Clear every editable cell in the selection — the Delete key. */
     deleteRange = (): void => {
-        const selection = this.model.models.focus.getGridSelection();
-        if (!selection) return;
-
-        let changed = false;
-        const [rowStart, rowEnd] = selection.rowRange;
-        const [colStart, colEnd] = selection.colRange;
-        for (let col = colStart; col <= colEnd; col++) {
-            if (!this.canEdit(this.model.data.columns[col])) continue;
-            for (let row = rowStart; row <= rowEnd; row++) {
-                if (this.editCellAt(row, col, undefined, true)) changed = true;
-            }
-        }
-        if (changed) this.model.update({ all: true });
+        const { write } = this.model.models;
+        const cells = write.selectedCells();
+        if (cells) write.clearCells(cells);
     };
 
     /**
@@ -406,32 +394,24 @@ export class EditingModel<R> {
      * is worth keeping: one is "make them all like this one", the other is "invert".
      */
     toggleBooleans = (fromFocusValue: boolean): void => {
-        const selection = this.model.models.focus.getGridSelection();
-        if (!selection) return;
+        const { focus, write } = this.model.models;
+        const selection = focus.getGridSelection();
+        const cells = write.selectedCells();
+        if (!selection || !cells) return;
         if (!selection.columns.every((c) => c.dataType === "boolean")) return;
 
-        const [rowStart, rowEnd] = selection.rowRange;
-        const [colStart, colEnd] = selection.colRange;
         const focusColumn = this.model.data.columns[selection.focusCol];
         const focusRow = this.model.data.rows[selection.focusRow];
         if (!focusColumn || focusRow === undefined) return;
 
         const target = !gridBoolean((focusRow as any)[focusColumn.key]);
 
-        let changed = false;
-        for (let col = colStart; col <= colEnd; col++) {
-            const column = this.model.data.columns[col];
-            if (!this.canEdit(column)) continue;
-            for (let row = rowStart; row <= rowEnd; row++) {
-                const rowObject = this.model.data.rows[row];
-                if (rowObject === undefined) continue;
-                const next = fromFocusValue
-                    ? target
-                    : !gridBoolean((rowObject as any)[column.key]);
-                if (this.editCellAt(row, col, next, true)) changed = true;
-            }
-        }
-        if (changed) this.model.update({ all: true });
+        write.writeCells(
+            cells,
+            (row, column) =>
+                fromFocusValue ? target : !gridBoolean((row as any)[column.key]),
+            "columns",
+        );
     };
 
     // -----------------------------------------------------------------------
@@ -446,27 +426,39 @@ export class EditingModel<R> {
      * focused at all.
      */
     editorElement(): HTMLElement | undefined {
-        if (!this.isEditing) return undefined;
-        if (this.editor) return this.editor.element;
+        const session = this.session;
+        if (!session) return undefined;
+        if (session.editor) return session.editor.element;
 
-        const column = this.model.data.columns[this.editCol];
-        const row = this.model.data.rows[this.editRow];
-        const edit = this.model.state.get().cellEdit;
-        if (!column || row === undefined || !edit) return undefined;
+        const { column, index } = this.model.models.write.resolveColumn(session.column);
+        const edit = this.edit;
+        if (!column || !edit) return undefined;
 
         const context: EditorContext<R> = {
             value: edit.value,
-            row,
+            row: session.row.row,
             column,
-            rowIndex: this.editRow,
-            colIndex: this.editCol,
+            rowIndex: session.row.index,
+            colIndex: index,
             rowKey: edit.rowKey,
             openedBy: edit.openedBy ?? "key",
             pointerX: edit.pointerX,
-            setValue: this.setEditValue,
-            commit: this.commitEdit,
-            cancel: this.cancelEdit,
-            commitAndPass: this.commitAndPass,
+            // Bound to this edit, not to the grid: an editor may keep them and call them after
+            // the edit is over, when another cell is being edited.
+            setValue: (value) => {
+                if (this.session === session) this.setEditValue(value);
+            },
+            commit: () => {
+                if (this.session === session) this.commitEdit();
+            },
+            cancel: () => {
+                if (this.session === session) this.cancelEdit();
+            },
+            commitAndPass: (e) => {
+                // With no edit open at all the key still goes to the grid: `CellSelect` cancels
+                // first and then passes its Tab on.
+                if (this.session === session || !this.isEditing) this.commitAndPass(e);
+            },
         };
 
         // A column's own editor wins, exactly as `render` does for the display value, and is
@@ -482,12 +474,18 @@ export class EditingModel<R> {
             return undefined;
         }
 
+        if (this.session !== session) {
+            // The factory ended the edit it was called for.
+            editor.destroy?.();
+            return undefined;
+        }
+
         this.adopt(editor);
-        this.editor = {
+        session.editor = {
             ...editor,
             focus: editor.focus ?? (() => editor.element.focus()),
         };
-        return this.editor.element;
+        return session.editor.element;
     }
 
     /**
@@ -534,18 +532,48 @@ export class EditingModel<R> {
     };
 
     /**
-     * The editor is now in the document. Focus it.
+     * The editor is now in the document. Focus it — unless it was only moved to another cell, in
+     * which case `editorMoving` gives the focus back.
      *
      * A microtask rather than a direct call: a cell that just scrolled in is rendered before it
      * is appended to its region, so focusing here would be focusing a detached element.
      */
     editorMounted(): void {
-        const editor = this.editor;
-        if (!editor) return;
+        const session = this.session;
+        const editor = session?.editor;
+        if (!session || !editor || session.mounted) return;
+        session.mounted = true;
         queueMicrotask(() => {
-            if (this.editor === editor && editor.element.isConnected) {
-                editor.focus();
-            }
+            if (this.session === session && editor.element.isConnected) editor.focus();
+        });
+    }
+
+    /**
+     * A paint is about to take the editor out of the cell it sits in.
+     *
+     * Two reasons for that. The row moved to another position, and the same paint puts the editor
+     * into the cell that shows it now — then the user must not notice: the focus and the text
+     * selection come back, and the blur in between reaches neither the grid nor the editor, for
+     * which it would mean "the user left, commit". Or the row was scrolled far out of view, no
+     * cell takes the editor, and the edit commits rather than stay open where nobody can see it.
+     *
+     * Which of the two it was is known when the paint is done, so the rest is deferred.
+     */
+    editorMoving(): void {
+        const session = this.session;
+        const element = session?.editor?.element;
+        if (!session || !element || !session.mounted || session.moving) return;
+        session.moving = true;
+
+        const focused = this.editorHasFocus(session);
+        const giveFocusBack = keepFocus(element);
+        queueMicrotask(() => {
+            session.moving = false;
+            const open = this.session === session;
+            // In a cell is enough: a cell that is new on screen is attached by the next paint.
+            const kept = open && element.parentElement !== null;
+            giveFocusBack(kept);
+            if (open && !kept) this.closeEdit(true, focused);
         });
     }
 
@@ -554,19 +582,15 @@ export class EditingModel<R> {
      * a tree cell, whose editor mounts in the content host one level down (`DataCell`).
      */
     ownsCell(el: HTMLElement): boolean {
-        if (this.editor === undefined) return false;
-        const parent = this.editor.element.parentElement;
+        const editor = this.session?.editor;
+        if (editor === undefined) return false;
+        const parent = editor.element.parentElement;
         return parent === el || (parent !== null && parent.parentElement === el);
     }
 
-    /**
-     * A cell that held the editor is being repainted as something else — it was recycled to a
-     * different coordinate while the edit was open, which is what happens when the editing row
-     * is scrolled far out of view. Commit rather than leave an edit open on a cell nobody can
-     * see. Deferred, because this runs inside a paint.
-     */
+    /** A cell that holds the editor is being painted as something else. See `editorMoving`. */
     releaseCell(): void {
-        queueMicrotask(() => this.closeEdit(true, false));
+        this.editorMoving();
     }
 
     /**
@@ -588,14 +612,15 @@ export class EditingModel<R> {
      * check's — which it is, some of the time.
      */
     onViewportScrolled = (): void => {
-        if (!this.isEditing) return;
+        const session = this.session;
+        if (!session || session.row.index < 0) return;
         // `rendered` rather than `visible`: it is the window that actually has cells in it,
         // overscan included, and having a cell is the whole question here.
         const rendered = this.model.renderModel?.renderInfo.current.rendered;
         if (!rendered) return;
-        const gridRow = this.model.dataRowToGridRow(this.editRow);
+        const gridRow = this.model.dataRowToGridRow(session.row.index);
         if (gridRow < rendered.top || gridRow > rendered.bottom) {
-            this.closeEdit(true, false);
+            this.closeEdit(true, this.editorHasFocus(session));
         }
     };
 
@@ -615,11 +640,7 @@ export class EditingModel<R> {
         this.model.events.content.onKeyDown.send(e);
     };
 
-    private detachEditor(): void {
-        const editor = this.editor;
-        // Cleared first: `destroy()` can close a popover whose dismissal handler calls back in
-        // here, and the guard that stops the re-entry is this model no longer having an editor.
-        this.editor = undefined;
+    private detachEditor({ editor }: EditSession<R>): void {
         try {
             editor?.destroy?.();
         } finally {
@@ -629,32 +650,6 @@ export class EditingModel<R> {
             editor?.element.removeEventListener("keydown", this.onEditorKeyDown);
             editor?.element.remove();
         }
-    }
-
-    /** One cell — never a row, never the viewport. For an editor opening, which changes one. */
-    private markCell(dataRow: number, colIndex: number): void {
-        if (dataRow < 0 || colIndex < 0) return;
-        this.model.update({
-            cells: [{ row: this.model.dataRowToGridRow(dataRow), col: colIndex }],
-        });
-    }
-
-    /**
-     * One row — what a *written* value marks, rather than the one cell that was written.
-     *
-     * A computed column reads the whole row, so editing "lastName" changes what a "fullName"
-     * cell should say. Marking only the edited cell left the computed one showing the old value
-     * until something else happened to repaint it — hovering the row, most visibly, which is a
-     * bug that looks like the grid needing to be poked. There is no way to know which other
-     * cells a host's `render` or `formatValue` depends on, and a row is the widest thing an edit
-     * to one of its values can affect, so a row is what gets marked.
-     *
-     * The cost is a row instead of a cell: ~10 cells against 1, still nothing beside the
-     * viewport, and it stays flat as the grid grows because a row is a row at 100,000 as at 20.
-     */
-    private markRow(dataRow: number): void {
-        if (dataRow < 0) return;
-        this.model.update({ rows: [this.model.dataRowToGridRow(dataRow)] });
     }
 
     // -----------------------------------------------------------------------
@@ -768,5 +763,37 @@ export class EditingModel<R> {
                 this.openEdit(rowIndex, colIndex, e.key);
             }
         }
+    };
+}
+
+/**
+ * Hold on to the focus of an element that is about to be moved in the document.
+ *
+ * Moving a focused input blurs it and loses the caret. The events of that blur are stopped at the
+ * element, before anything inside it hears them. Call the result with whether the element is back.
+ */
+function keepFocus(element: HTMLElement): (back: boolean) => void {
+    const active = element.ownerDocument.activeElement as HTMLInputElement | null;
+    if (!active || !element.contains(active)) return () => {};
+
+    // Not numbers for a control without a text selection, a checkbox or a date for example.
+    const { selectionStart, selectionEnd, selectionDirection } = active;
+    const stop = (e: Event): void => e.stopImmediatePropagation();
+    element.addEventListener("blur", stop, true);
+    element.addEventListener("focusout", stop, true);
+
+    return (back) => {
+        if (back && element.ownerDocument.activeElement !== active) {
+            active.focus({ preventScroll: true });
+            if (typeof selectionStart === "number") {
+                active.setSelectionRange(
+                    selectionStart,
+                    selectionEnd,
+                    selectionDirection ?? undefined,
+                );
+            }
+        }
+        element.removeEventListener("blur", stop, true);
+        element.removeEventListener("focusout", stop, true);
     };
 }

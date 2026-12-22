@@ -491,6 +491,7 @@ export function renderDataCell<R>(
             // the editing cell — a hover, a selection change — must be free. On a tree cell the
             // editor mounts over the content zone, so the gutter stays visible while typing.
             if (editor.parentElement !== target) {
+                editing.editorMoving();
                 setMode(target, "editor");
                 target.appendChild(editor);
                 editing.editorMounted();
@@ -499,9 +500,9 @@ export function renderDataCell<R>(
             return el;
         }
     } else if (editing.ownsCell(el)) {
-        // This element held the open editor and is now being painted as a different cell —
-        // it was recycled while the edit was open, which happens when the editing row is
-        // scrolled far out of view. Commit rather than leave an editor nobody can reach.
+        // This element held the open editor and is now being painted as a different cell: the
+        // editing row moved to another position, or it was scrolled far out of view and the
+        // element was recycled. The model finds out which.
         editing.releaseCell();
     }
 
@@ -614,8 +615,8 @@ export function renderFooterCell<R>(
     const el = p.previous ?? p.recycle?.() ?? document.createElement("div");
     claim(el, "footer-cell");
 
-    // A recycled element may have held the open editor when it was evicted; the edit is
-    // committed rather than left around a detached element — the same guard the data cell has.
+    // A recycled element may have held the open editor when it was evicted — the same guard the
+    // data cell has.
     const editing = model.models.editing;
     if (editing.ownsCell(el)) editing.releaseCell();
 

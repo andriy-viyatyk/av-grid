@@ -27,6 +27,7 @@ import { columnDisplayValue, isChromeColumn } from "../gridUtils";
 import type { CellContext, Column } from "../types";
 import type { AVGridModel } from "./AVGridModel";
 import type { GridSelection } from "./FocusModel";
+import type { CellBlock } from "./WriteModel";
 
 /**
  * What shape the selection is copied in.
@@ -39,16 +40,6 @@ import type { GridSelection } from "./FocusModel";
  *   spreadsheet.
  */
 export type CopyMode = "copy" | "copyWithHeaders" | "copyAsJson" | "copyAsHtmlTable";
-
-/** The rectangle a paste writes into. */
-interface PasteTarget {
-    rowStart: number;
-    rowEnd: number;
-    colStart: number;
-    colEnd: number;
-    /** True when a single-cell selection was grown to fit the clipboard. */
-    expanded: boolean;
-}
 
 const HTML_ESCAPES: Record<string, string> = {
     "&": "&amp;",
@@ -357,12 +348,26 @@ export class CopyPasteModel<R> {
         }
     }
 
-    /** Copy, then clear the cells — ctrl+X. Only the editable ones, exactly as Delete does. */
+    /**
+     * Copy, then clear the cells — ctrl+X. Only the editable ones, exactly as Delete does.
+     *
+     * The cells are named before the clipboard is asked. The browser may show a permission prompt,
+     * and by the time it is answered the selection can be somewhere else: what is cleared is what
+     * was copied.
+     */
     async cut(): Promise<boolean> {
-        if (!this.model.options.editable) return this.copySelection();
-        const copied = await this.copySelection();
-        if (copied) this.model.models.editing.deleteRange();
-        return copied;
+        const { rows, write } = this.model.models;
+        const cells = this.model.options.editable ? write.selectedCells() : undefined;
+        if (!cells) return this.copySelection();
+
+        const untrack = rows.track(cells.rows);
+        try {
+            const copied = await this.copySelection();
+            if (copied) write.clearCells(cells);
+            return copied;
+        } finally {
+            untrack();
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -379,13 +384,25 @@ export class CopyPasteModel<R> {
      * Read the clipboard and paste it. Requires clipboard-read permission, which the browser
      * may prompt for or deny outright — prefer letting the user press ctrl+V, or pass the text
      * to `pasteText` yourself.
+     *
+     * Pastes into the cells that were selected when it was called, as `cut` does.
      */
     async paste(): Promise<boolean> {
+        const { rows, write } = this.model.models;
+        const cells = write.selectedCells();
+        if (!cells) return false;
+
+        const untrack = rows.track(cells.rows);
         try {
-            const text = await navigator.clipboard?.readText();
-            return text ? this.pasteText(text) : false;
-        } catch {
-            return false;
+            let text: string | undefined;
+            try {
+                text = await navigator.clipboard?.readText();
+            } catch {
+                return false;
+            }
+            return text ? this.pasteInto(cells, text) : false;
+        } finally {
+            untrack();
         }
     }
 
@@ -403,80 +420,102 @@ export class CopyPasteModel<R> {
      * A blank line is a row of blank cells, and a line shorter than the widest one is blank for the
      * rest of its cells — both clear what they land on.
      *
-     * Every cell goes through `editCellAt`, so `validate`, `onEdit` and the readonly rules apply
+     * Every cell goes through `WriteModel`, so `validate`, `onEdit` and the readonly rules apply
      * to a paste exactly as they do to typing.
      */
     pasteText(text: string): boolean {
-        if (!text) return false;
+        const cells = this.model.models.write.selectedCells();
+        return cells && text ? this.pasteInto(cells, text) : false;
+    }
 
+    private pasteInto(selected: CellBlock<R>, text: string): boolean {
+        // A grid destroyed while the clipboard was being read. Asked before anything is added.
+        if (this.model.disposed) return false;
+
+        // Adding rows and columns to make room runs host code too.
+        const untrack = this.model.models.rows.track(selected.rows);
+        try {
+            return this.pasteRecords(selected, text);
+        } finally {
+            untrack();
+        }
+    }
+
+    private pasteRecords(selected: CellBlock<R>, text: string): boolean {
         const records = clipboardToRecords(text);
         const colCount = records.reduce((widest, r) => Math.max(widest, r.length), 0);
 
-        const target = this.pasteTarget(records.length, colCount);
-        if (!target) return false;
+        const single = selected.rows.length === 1 && selected.columns.length === 1;
+        const target = single
+            ? this.growToFit(selected, records.length, colCount)
+            : this.withoutChrome(selected);
+        if (!target?.rows.length || !target.columns.length) return false;
 
-        let changed = false;
-        for (let row = target.rowStart, sourceRow = 0; row <= target.rowEnd; row++) {
-            for (let col = target.colStart, sourceCol = 0; col <= target.colEnd; col++) {
-                const value = records[sourceRow][sourceCol] ?? "";
-                // `silent` — one repaint at the end. A 10,000-cell paste that marked each cell
-                // would build a dirty set larger than the viewport it is going to repaint.
-                if (this.model.models.editing.editCellAt(row, col, value, true)) {
-                    changed = true;
-                }
-                sourceCol = (sourceCol + 1) % colCount;
-            }
-            sourceRow = (sourceRow + 1) % records.length;
-        }
+        const changed = this.model.models.write.writeCells(
+            target,
+            (_row, _column, r, c) => records[r % records.length][c % colCount] ?? "",
+        );
 
         // The selection moves to what was pasted whether or not any value differed — the user
         // asked for that rectangle, and showing it is the feedback that the paste landed.
-        if (target.expanded) {
+        const first = target.rows[0].index;
+        const last = target.rows[target.rows.length - 1].index;
+        if (single && first >= 0 && last >= 0) {
+            const { columns } = target;
             this.model.models.focus.selectRange(
-                target.rowStart,
-                target.colStart,
-                target.rowEnd,
-                target.colEnd,
+                first,
+                columns[0].index,
+                last,
+                columns[columns.length - 1].index,
             );
         }
-        if (changed) this.model.update({ all: true });
         return changed;
     }
 
-    private pasteTarget(rowCount: number, colCount: number): PasteTarget | undefined {
-        const selection = this.model.models.focus.getGridSelection();
-        if (!selection) return undefined;
+    /**
+     * Chrome takes no value, by the rule `copyColumns` leaves it out with — so what was copied
+     * lands on the columns it came from.
+     */
+    private withoutChrome({ rows, columns }: CellBlock<R>): CellBlock<R> {
+        return {
+            rows,
+            columns: columns.filter((at) => {
+                const { column } = this.model.models.write.resolveColumn(at);
+                return column !== undefined && !isChromeColumn(column);
+            }),
+        };
+    }
 
-        const [rowStart, rowEnd] = selection.rowRange;
-        const [firstCol, colEnd] = selection.colRange;
-        // Chrome takes no value, by the rule `copyColumns` leaves it out with — so what was copied
-        // lands on the columns it came from. Chrome is always the leading run of the columns.
-        const colStart = Math.max(firstCol, this.model.data.firstDataColumnIndex);
-        if (colStart > colEnd) return undefined;
-        if (rowStart !== rowEnd || firstCol !== colEnd) {
-            return { rowStart, rowEnd, colStart, colEnd, expanded: false };
-        }
+    /** The one selected cell, grown to the size of the clipboard as far as the grid allows. */
+    private growToFit(
+        selected: CellBlock<R>,
+        rowCount: number,
+        colCount: number,
+    ): CellBlock<R> | undefined {
+        const { structure, write } = this.model.models;
+        const { rows, columns } = this.withoutChrome(selected);
+        if (!columns.length) return undefined;
+        const [row] = rows;
+        const col = (): number => write.resolveColumn(columns[0]).index;
+        // Removed or hidden while the clipboard was being read.
+        if (row.index < 0 || col() < 0) return undefined;
 
         // Grow to fit, when the grid is allowed to. Both are done before a single value is
-        // written, so the loop that follows sees its final bounds and the whole paste is one
+        // written, so the write that follows sees its final bounds and the whole paste is one
         // structural change rather than one per overflowing row.
-        const structure = this.model.models.structure;
-        const missingRows = rowStart + rowCount - this.model.data.rows.length;
+        const missingRows = row.index + rowCount - this.model.data.rows.length;
         if (missingRows > 0 && structure.canAddRows) {
             structure.addBlankRows(missingRows, undefined, false);
         }
-        const missingColumns = colStart + colCount - this.model.data.columns.length;
+        const missingColumns = col() + colCount - this.model.data.columns.length;
         if (missingColumns > 0 && structure.canAddColumns) {
             structure.addBlankColumns(missingColumns);
         }
 
-        return {
-            rowStart,
-            colStart,
-            rowEnd: Math.min(rowStart + rowCount - 1, this.model.data.rows.length - 1),
-            colEnd: Math.min(colStart + colCount - 1, this.model.data.columns.length - 1),
-            expanded: true,
-        };
+        return write.block(
+            [row.index, row.index + rowCount - 1],
+            [col(), col() + colCount - 1],
+        );
     }
 
     // -----------------------------------------------------------------------

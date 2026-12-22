@@ -89,7 +89,12 @@ export class ColumnsModel<R> {
         const changed = !columnsEqual(columns, this.model.options.columns);
         this.model.options.columns = columns;
         this.updateColumnsData(columns);
-        if (changed) this.model.options.onColumnsChange?.(columns);
+        try {
+            if (changed) this.model.options.onColumnsChange?.(columns);
+        } finally {
+            // The column of the open editor may be gone, hidden or read-only by now.
+            this.model.models.editing.settle();
+        }
     };
 
     updateColumns = (updateFunc: (columns: Column<R>[]) => Column<R>[]): void => {

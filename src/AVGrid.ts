@@ -848,6 +848,9 @@ export class AVGrid<R = any> {
      * Reading the clipboard is permission-gated — Chrome prompts, Firefox refuses — so this
      * resolves `false` more often than you would like. **ctrl+V** has no such problem, and
      * neither does `pasteText`.
+     *
+     * Pastes into the cells that are selected now, wherever the selection is when the browser
+     * answers.
      */
     paste(): Promise<boolean> {
         if (!this.alive("grid.paste()")) return Promise.resolve(false);
@@ -872,7 +875,10 @@ export class AVGrid<R = any> {
         return this.model.models.copyPaste.pasteText(text);
     }
 
-    /** Copy the selection, then clear it — ctrl+X. Clears nothing unless the grid is editable. */
+    /**
+     * Copy the selection, then clear it — ctrl+X. Clears nothing unless the grid is editable, and
+     * otherwise exactly the cells that were copied, wherever the selection is by then.
+     */
     cut(): Promise<boolean> {
         if (!this.alive("grid.cut()")) return Promise.resolve(false);
         return this.model.models.copyPaste.cut();

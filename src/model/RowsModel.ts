@@ -10,13 +10,45 @@
  *
  * `filterRows` returns the *same array* when there is nothing to apply, so an unsorted,
  * unfiltered `setRows()` on 100k rows copies nothing.
+ *
+ * ### The order that is held steady
+ *
+ * Without it, editing the cell a grid is sorted or filtered by makes the row jump out from under
+ * the cursor. This model owns the start *and* the end:
+ *
+ * | | |
+ * |---|---|
+ * | **starts** | an editor opens, or a batch of writes begins (`holdOrder`); a value is reported to the host, or rows are added (`freezeRows`) |
+ * | **ends** | any change of sort, search or filter; a row set in which no displayed row is left; and, for an editor or a batch that changed nothing, when it is over |
+ *
+ * In between, `setRows()` is still a new row set: rows that are gone go, new ones appear, and the
+ * ones that stay keep their place. See `steadyRows`.
+ *
+ * ### Rows remembered across a change
+ *
+ * An open editor, a paste and a cut waiting for the clipboard all remember rows while host code
+ * runs. They hold a `RowRef` and `track()` it, and this model — the only place the displayed rows
+ * change — keeps it pointing at the same row, or marks it `gone`. An index kept anywhere else is
+ * a value in the wrong row sooner or later.
  */
 
 import { filterRows } from "../gridUtils";
 import { recheckInferredRowKey, warnOnRepeatedRowKeys } from "../validate";
-import type { SortColumn, SortDirection } from "../types";
+import type { SortColumn } from "../types";
 import type { AVGridDataChangeEvent } from "./AVGridData";
 import type { AVGridModel } from "./AVGridModel";
+import { RowCarry } from "./RowCarry";
+
+/** One row, remembered while the rows may change. Kept up to date while it is tracked. */
+export interface RowRef<R> {
+    /** The row object as it is now — a `setRows()` that rebuilt it put the new one here. */
+    row: R;
+    key: string;
+    /** Where it is displayed, or `-1` while a search or a filter hides it. */
+    index: number;
+    /** The host's row set no longer has it. Final: a row that is gone does not come back. */
+    gone: boolean;
+}
 
 export class RowsModel<R> {
     readonly model: AVGridModel<R>;
@@ -24,11 +56,27 @@ export class RowsModel<R> {
     /** A host's own `getRowKey` is checked once, on the first rows there are. */
     private hostKeysChecked = false;
 
+    // --- the order that is held steady ---
+    /** Open `holdOrder()`s. */
+    private holds = 0;
+    /** Something was reported or added since the order froze, so the end of a hold keeps it. */
+    private keepFrozen = false;
+    /** The rows changed while frozen, so letting go has to run the pipeline that was skipped. */
+    private pipelineSkipped = false;
+    /** Rows reported to the host since the order froze. It may answer with a rebuilt object. */
+    private reported = new Set<R>();
+
+    // --- rows remembered across a change ---
+    private readonly tracked = new Set<{ readonly refs: readonly RowRef<R>[] }>();
+    /** The row whose `onEdit` is running right now. */
+    private answering?: R;
+    /** The host's rows as they were last seen. Kept only while something is held or tracked. */
+    private lastSource?: readonly R[];
+
     constructor(model: AVGridModel<R>) {
         this.model = model;
         this.model.data.onChange.subscribe(this.onDataChange);
         this.model.events.onRowsAdded.subscribe(this.onRowsAdded);
-        this.model.events.onRowsDeleted.subscribe(this.onRowsDeleted);
     }
 
     /** +1 for the header (grid row 0), + the footer rows pinned after the data. */
@@ -40,43 +88,65 @@ export class RowsModel<R> {
         );
     }
 
+    // -----------------------------------------------------------------------
+    // Holding the order steady
+    // -----------------------------------------------------------------------
+
     /**
-     * Hold the current row order steady while the user edits.
+     * Hold the current row order from here until the sort, the search or the filters change.
      *
-     * Without it, editing the cell a grid is sorted or filtered by makes the row jump out
-     * from under the cursor. Task 12 turns this on during an edit; nothing calls it yet.
+     * For a change that was made: a value reported to the host, rows added. Something that only
+     * *may* change a value takes `holdOrder()` instead.
      */
     freezeRows = (): void => {
+        this.startFreeze();
+        if (this.model.data.rowsFrozen) this.keepFrozen = true;
+    };
+
+    /**
+     * Hold the current row order while an editor is open or a batch is written. Call the result
+     * when it is over: the order is let go again, unless something was reported to the host or
+     * added meanwhile, or the order was held already.
+     */
+    holdOrder = (): (() => void) => {
+        this.startFreeze();
+        this.holds++;
+        let held = true;
+        return () => {
+            if (!held) return;
+            held = false;
+            this.holds--;
+            if (this.model.disposed) return;
+            if (this.holds || this.keepFrozen || !this.model.data.rowsFrozen) return;
+            const skipped = this.pipelineSkipped;
+            this.clearFreeze();
+            if (skipped) this.updateRows();
+        };
+    };
+
+    private startFreeze(): void {
+        if (this.model.data.rowsFrozen) return;
+
         const { searchString, filters } = this.model.options;
         const sort = this.model.state.get().sort;
+        // Nothing rearranges the rows, so there is nothing to freeze. The external flags are not
+        // asked: `steadyRows` leaves an order that is the host's alone.
+        if (!sort && !searchString?.length && !filters?.length) return;
 
-        if (!sort && !searchString?.length && !filters?.length) {
-            // Nothing reorders the rows, so there is nothing to freeze.
-            return;
-        }
-
+        this.rememberSource();
         this.model.data.rowsFrozen = true;
         this.model.data.change();
         this.model.update({ rows: [0] });
-    };
-
-    unfreezeRows = (): void => {
-        if (!this.model.data.rowsFrozen) return;
-
-        this.clearFreeze();
-        this.updateRows();
-    };
+    }
 
     /**
      * Re-run the pipeline, ending any freeze first.
      *
      * What a filter, a search string or a sort change calls, because each of them *is* the
      * reason the freeze existed: the order the user asked to hold steady is the one they have
-     * just replaced. Without this a filter cleared during an edit left the edited rows on
-     * screen — `updateRows()` short-circuits into `updateFrozenRows()` while frozen, which
-     * adopts new row objects in place and re-filters nothing. The reference unfreezes from a
-     * `useEffect` on `[searchString, filters, sortColumn]`; this is that effect, called from
-     * the three places those can change.
+     * just replaced. The reference unfreezes from a `useEffect` on
+     * `[searchString, filters, sortColumn]`; this is that effect, called from the places those
+     * can change.
      */
     refilterRows = (): void => {
         this.clearFreeze();
@@ -86,10 +156,115 @@ export class RowsModel<R> {
     private clearFreeze = (): void => {
         if (!this.model.data.rowsFrozen) return;
 
+        this.keepFrozen = false;
+        this.pipelineSkipped = false;
+        this.reported.clear();
         this.model.data.rowsFrozen = false;
         this.model.data.change();
         this.model.update({ rows: [0] });
     };
+
+    // -----------------------------------------------------------------------
+    // Rows remembered across a change
+    // -----------------------------------------------------------------------
+
+    /** References to the rows displayed at `start`…`end`, both included. Not tracked yet. */
+    refs = (start: number, end = start): RowRef<R>[] => {
+        const { getRowKey } = this.model.options;
+        const refs: RowRef<R>[] = [];
+        for (let index = start; index <= end; index++) {
+            const row = this.model.data.rows[index];
+            if (row !== undefined) refs.push({ row, key: getRowKey(row), index, gone: false });
+        }
+        return refs;
+    };
+
+    /** Keep these references right until the returned function is called. */
+    track = (refs: readonly RowRef<R>[]): (() => void) => {
+        this.rememberSource();
+        // An object per call: a caller may track what another one tracks already.
+        const entry = { refs };
+        this.tracked.add(entry);
+        return () => {
+            this.tracked.delete(entry);
+        };
+    };
+
+    /**
+     * Run the host's answer to an edit of `row`.
+     *
+     * The order is held before the host hears of the edit, because a host that owns the write
+     * replaces its rows right inside the callback. And the row is named, because that is how a
+     * rebuilt object without an id of its own is recognised as this row (see `RowCarry`).
+     */
+    reportEdit = <T>(row: R, tell: () => T): T => {
+        this.freezeRows();
+        if (this.model.data.rowsFrozen) this.reported.add(row);
+
+        const outer = this.answering;
+        this.answering = row;
+        try {
+            return tell();
+        } finally {
+            this.answering = outer;
+        }
+    };
+
+    /** Point every tracked reference at where its row is now. */
+    private followRows(carry: RowCarry<R> | undefined): void {
+        if (!this.tracked.size) return;
+
+        const { getRowKey } = this.model.options;
+        const shown = this.model.data.rows;
+        // Only the row being answered may be told by its position: writing into a row on weaker
+        // evidence is the bug this exists to prevent.
+        const trusted = new Set<R>();
+        if (this.answering !== undefined) trusted.add(this.answering);
+        let places: Map<R, number> | undefined;
+
+        for (const { refs } of this.tracked) {
+            for (const ref of refs) {
+                if (ref.gone) continue;
+
+                const here = shown[ref.index];
+                if (here !== ref.row) {
+                    if (here !== undefined && getRowKey(here) === getRowKey(ref.row)) {
+                        ref.row = here;
+                    } else {
+                        const now = carry ? carry.find(ref.row, trusted) : ref.row;
+                        if (now === undefined) {
+                            ref.gone = true;
+                            ref.index = -1;
+                            continue;
+                        }
+                        places ??= new Map(shown.map((row, i) => [row, i]));
+                        ref.row = now;
+                        ref.index = places.get(now) ?? -1;
+                    }
+                }
+                ref.key = getRowKey(ref.row);
+            }
+        }
+
+        if (this.answering !== undefined) {
+            this.answering = carry?.find(this.answering, trusted) ?? this.answering;
+        }
+    }
+
+    private carryInto(source: readonly R[], before: readonly R[]): RowCarry<R> {
+        const rebuilt = new Set(this.reported);
+        if (this.answering !== undefined) rebuilt.add(this.answering);
+        return new RowCarry(before, source, this.model.options.getRowKey, rebuilt);
+    }
+
+    /** A copy: a host may change its own array in place and hand the same one over again. */
+    private rememberSource(): void {
+        this.lastSource ??= this.model.options.rows.slice();
+    }
+
+    // -----------------------------------------------------------------------
+    // The pipeline
+    // -----------------------------------------------------------------------
 
     /**
      * Do two rows share a key? Asked once per row set. A key the grid inferred is corrected
@@ -107,37 +282,89 @@ export class RowsModel<R> {
 
     /** Re-run filter → sort and hand the result to the render layer. */
     updateRows = (): void => {
+        try {
+            this.runPipeline();
+        } finally {
+            // Last, once everything agrees about the new rows: this may close the open editor,
+            // which runs host code.
+            this.model.models.editing.settle();
+        }
+    };
+
+    private runPipeline = (): void => {
         this.checkRowKeys();
         // Before the freeze check: what a cell highlights is a function of the search string,
         // not of which rows are on screen, and a frozen grid is still painting them.
         this.model.syncSearchWords();
 
-        if (this.model.data.rowsFrozen) {
-            this.updateFrozenRows();
-            return;
-        }
+        const source = this.model.options.rows;
+        const carry = this.lastSource && this.carryInto(source, this.lastSource);
 
-        // A multi-sort state is an array, which has no `.direction` — its directions are folded
-        // into the composite comparator (see SortColumnModel), so no reverse happens here.
-        const sortState = this.model.state.get().sort;
-        const direction = Array.isArray(sortState)
-            ? undefined
-            : (sortState as SortColumn | undefined)?.direction;
-        let rows: readonly R[] = this.model.options.rows;
-        rows = this.filter(rows);
-        rows = this.sort(rows, direction);
+        let rows: readonly R[] | undefined;
+        if (this.model.data.rowsFrozen && carry) {
+            rows = this.steadyRows(source, carry);
+            // Not one of them is left: this is another data set, and its order is the pipeline's.
+            if (!rows) this.clearFreeze();
+        }
+        rows ??= this.sort(this.filter(source));
 
         const changed = rows !== this.model.data.rows;
         this.model.data.rows = rows;
+        this.followRows(carry);
+        this.lastSource =
+            this.model.data.rowsFrozen || this.tracked.size ? source.slice() : undefined;
         this.model.data.change();
         this.model.update({ all: true });
 
         // `renderModel` is null only during the first pass, which runs inside the AVGridModel
         // constructor — before `create()` has returned, so nobody could have subscribed yet.
-        if (changed && this.model.renderModel) {
+        // The rows are compared again because a host may have replaced them while it was hearing
+        // about the focus, and has then been told about the newer ones already.
+        if (changed && this.model.renderModel && this.model.data.rows === rows) {
             this.model.options.onVisibleRowsChange?.(rows);
         }
     };
+
+    /**
+     * The displayed rows while the order is held, or `undefined` when not one of them is left.
+     *
+     * Rows that still exist stay displayed and keep their place, whatever a sort or a filter would
+     * say about their new values — that is the point of holding the order. Rows that are gone go.
+     * Rows that were not displayed are filtered as usual, and the ones that pass appear: at the
+     * end when the grid sorts, and where the host has them when it does not, because the order is
+     * the host's then.
+     */
+    private steadyRows(source: readonly R[], carry: RowCarry<R>): readonly R[] | undefined {
+        const shown = this.model.data.rows;
+        const staying = new Set<R>();
+        for (const row of shown) {
+            const now = carry.find(row, this.reported);
+            if (now !== undefined) staying.add(now);
+        }
+        if (!staying.size) return undefined;
+
+        for (const row of this.reported) {
+            // Answered with a new object. The new one is reported when it is edited itself.
+            if (carry.find(row, this.reported) !== row) this.reported.delete(row);
+        }
+
+        const appearing =
+            staying.size === source.length
+                ? []
+                : this.filter(source.filter((row) => !staying.has(row)));
+        let rows: R[];
+        if (this.sorts) {
+            rows = [...staying, ...this.sort(appearing)];
+        } else {
+            const displayed = new Set([...staying, ...appearing]);
+            rows = source.filter((row) => displayed.has(row));
+        }
+
+        this.pipelineSkipped = true;
+        // The same rows in the same order are not a change, and the host is not told about one.
+        const same = rows.length === shown.length && rows.every((row, i) => row === shown[i]);
+        return same ? shown : rows;
+    }
 
     /**
      * `options.filters` is read, not owned: `FiltersModel` is the only thing that writes it,
@@ -166,16 +393,25 @@ export class RowsModel<R> {
             this.model.options.columns,
         );
 
-    private sort = (
-        rows: readonly R[],
-        direction?: SortDirection,
-    ): readonly R[] => {
-        // The host owns the order: the sort state still drives the arrows, the position
-        // numbers and `onSortChange`, but the rows stay exactly as they were handed over.
-        if (this.model.options.externalSort) return rows;
+    /**
+     * Does the grid order the rows? Not under `externalSort`, where the host owns the order: the
+     * sort state still drives the arrows, the position numbers and `onSortChange`, but the rows
+     * stay exactly as they were handed over.
+     */
+    private get sorts(): boolean {
+        return !this.model.options.externalSort && this.model.data.rowCompare !== undefined;
+    }
 
+    private sort = (rows: readonly R[]): readonly R[] => {
         const rowCompare = this.model.data.rowCompare;
-        if (!rowCompare) return rows;
+        if (!this.sorts || !rowCompare) return rows;
+
+        // A multi-sort state is an array, which has no `.direction` — its directions are folded
+        // into the composite comparator (see SortColumnModel), so no reverse happens here.
+        const sortState = this.model.state.get().sort;
+        const direction = Array.isArray(sortState)
+            ? undefined
+            : (sortState as SortColumn | undefined)?.direction;
 
         const sortValue = this.model.data.sortValue;
         let sorted: R[];
@@ -214,14 +450,15 @@ export class RowsModel<R> {
     private onDataChange = (e: AVGridDataChangeEvent): void => {
         if (e.rowCompare) {
             // A new sort invalidates the frozen order, then re-runs the pipeline.
-            if (this.model.data.rowsFrozen) this.unfreezeRows();
-            else this.updateRows();
+            this.clearFreeze();
+            this.runPipeline();
         }
 
         if (e.columns) {
             // Column changes matter because the search string is matched against the
-            // *displayed* value of every column.
-            this.updateRows();
+            // *displayed* value of every column. `ColumnsModel.setColumns` settles the open
+            // editor once every other model has heard about the columns too.
+            this.runPipeline();
         }
 
         if (e.rows) {
@@ -230,36 +467,11 @@ export class RowsModel<R> {
     };
 
     /**
-     * While frozen, new row *objects* are adopted in place — same order, same positions — so
-     * an edit updates the cell without the row moving.
-     */
-    private updateFrozenRows = (): void => {
-        if (!this.model.data.rowsFrozen) return;
-
-        const getRowKey = this.model.options.getRowKey;
-        const visibleRowsKeys = this.model.data.rows.reduce(
-            (acc, row, idx) => {
-                acc[getRowKey(row)] = idx;
-                return acc;
-            },
-            {} as Record<string, number>,
-        );
-
-        const newRows = [...this.model.data.rows];
-        this.model.options.rows.forEach((row) => {
-            const idx = visibleRowsKeys[getRowKey(row)];
-            if (idx !== undefined) newRows[idx] = row;
-        });
-
-        this.model.data.rows = newRows;
-        this.model.data.change();
-        this.model.update({ all: true });
-    };
-
-    /**
      * While frozen, added rows are placed by hand — the pipeline is not going to re-run and
      * put them anywhere. At the display index the caller asked for, so a row inserted in the
      * middle of a sorted grid appears where it was inserted rather than at the end.
+     *
+     * Deleted rows need no such help: `steadyRows` finds that they are gone.
      */
     private onRowsAdded = ({
         rows,
@@ -272,13 +484,5 @@ export class RowsModel<R> {
         const next = [...this.model.data.rows];
         next.splice(insertIndex ?? next.length, 0, ...rows);
         this.model.data.rows = next;
-    };
-
-    private onRowsDeleted = ({ rowKeys }: { rowKeys: string[] }): void => {
-        if (!this.model.data.rowsFrozen) return;
-        const getRowKey = this.model.options.getRowKey;
-        this.model.data.rows = this.model.data.rows.filter(
-            (row) => !rowKeys.includes(getRowKey(row)),
-        );
     };
 }

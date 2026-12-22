@@ -201,7 +201,7 @@ once — `getSelected()` for the first, `getSelection()` for the second.
 |---|---|---|---|
 | `editable` | `boolean` | `false` | Let the user edit cells in place. |
 | `onEdit` | `(e: CellEditEvent<R>) => void \| boolean` | — | Fires once per committed cell, **before** the write. Return `false` to reject it. |
-| `onInvalidEdit` | `(e: InvalidEditEvent<R>) => void` | — | The value could not be coerced to the column's type. Default is to do nothing — a library should not beep uninvited. |
+| `onInvalidEdit` | `(e: InvalidEditEvent<R>) => void` | — | What the user entered was not written; `e.reason` says why. It could not be coerced to the column's type (`"invalid"`), or its row or column was removed while the editor was open (`"rowRemoved"`, `"columnRemoved"`). Default is to do nothing — a library should not beep uninvited. |
 
 ```js
 AVGrid.create(el, {
@@ -211,8 +211,40 @@ AVGrid.create(el, {
 });
 ```
 
-**The grid writes the value into the row object** (`row[column.key] = value`) and then calls
-`onEdit`. Return `false` to keep the write from happening and own the update yourself.
+**The grid writes the value into the row object** (`row[column.key] = value`). It calls `onEdit`
+first; return `false` to keep the write from happening and own the update yourself.
+
+`onEdit` may replace the rows, for a host whose data is immutable:
+
+```js
+onEdit: (e) => {
+    rows = rows.map((r) => (r === e.row ? { ...r, [e.columnKey]: e.value } : r));
+    grid.setRows(rows);
+    return false;                  // the write is mine
+},
+```
+
+**A value goes into the cell it was meant for, whatever happens to the rows meanwhile.** An open
+editor, a paste, `Delete` and a cut that waits for the clipboard remember their rows and columns by
+key, not by position:
+
+- **The editor follows its row and column** when `setRows()`, a sort or `setColumns()` moves them, and
+  the user can go on typing. When a search, a filter or `hidden` takes the cell off the screen, the
+  value is committed.
+- **When the row or the column is removed**, the edit is cancelled. If something had been typed,
+  `onInvalidEdit` gets it, with `reason: "rowRemoved"` or `"columnRemoved"`.
+- **A paste, a cut or a `Delete` skips a row that `onEdit` removed**, and never writes into the row that
+  took its place.
+
+That needs a key that survives. Rows without an `id` of any kind are known by their object, so a
+`setRows()` that rebuilds *all* of them ends an open edit with `"rowRemoved"`. Pass `getRowKey`.
+
+**Editing holds the row order still**, so that a value typed into a sorted or filtered column does not
+pull the row away. The order is held from the moment an editor opens until the sort, the search or a
+filter changes; an edit that changed nothing lets it go again. `setRows()` still shows the new data
+meanwhile: rows that are gone go, rows that stay keep their place, and new rows that pass the filters
+appear — at the end of a sorted grid, and where your array has them otherwise. A row set that has none
+of the displayed rows is another data set, and is sorted and filtered as usual.
 
 How an editor opens:
 
@@ -274,7 +306,8 @@ always work — an API call is the host's own decision, and needing to set an op
 code may call a method is a trap, not a safeguard.
 
 The row that `ArrowDown` adds off the bottom is taken back if the focus leaves it without anyone
-typing in it, so holding the key to read the end of a grid does not leave a blank row behind.
+typing in it, so holding the key to read the end of a grid does not leave a blank row behind. A value
+you wrote yourself, after returning `false` from `onEdit`, counts as typing.
 
 ### Clipboard
 
@@ -577,7 +610,7 @@ See [The context menu](#the-context-menu).
 | `onColumnResize` | `(columnKey: string, width: number) => void` | A column was resized. |
 | `onColumnsReorder` | `(sourceKey: string, targetKey: string) => void` | Columns were dragged into a new order. |
 | `onColumnsChange` | `(columns: Column<R>[]) => void` | Any change to the column set, whatever caused it. Setting columns equal to the current ones is not a change, so echoing the value back cannot loop. |
-| `onVisibleRowsChange` | `(rows: readonly R[]) => void` | The displayed row set changed — a sort, a filter, or `setRows()`. |
+| `onVisibleRowsChange` | `(rows: readonly R[]) => void` | The displayed row set changed — a sort, a filter, or `setRows()`, also while an edit holds the order. |
 | `onScrollChange` | `(scroll: { scrollTop: number; scrollLeft: number }) => void` | Called after each scroll event the visible grid acts on. No call while the grid is hidden. |
 | `onFocusChange` | `(focus: CellFocus<R> \| undefined) => void` | The focused cell or the range around it changed. Once per cell during a drag, not once per pointer move. |
 | `onTreeToggle` | `(row: R, expanded: boolean) => void` | A tree row's chevron was pressed, or `→` / `←` on its focused tree cell. **Its presence turns the gesture on**; without it the tree is static. See [Tree column](#tree-column--treecolumn). |
@@ -1053,15 +1086,18 @@ why the policy lives in the editor rather than in the grid.
 | Field | Type | What it is |
 |---|---|---|
 | `value` | `any` | The current edit value: the typed character for a type-to-edit, else the cell's value. |
-| `row` | `R` | The row object. |
+| `row` | `R` | The row object, as it was when the editor opened. |
 | `column` | `Column<R>` | This column. |
-| `rowIndex` / `colIndex` | `number` | Position in the *displayed* rows and columns. |
+| `rowIndex` / `colIndex` | `number` | Position in the *displayed* rows and columns, when the editor opened. The editor moves along when they change. |
 | `rowKey` | `string` | The row's key. |
 | `openedBy` | `"key" \| "pointer" \| "typing"` | How the edit started — where a caret should land. |
 | `pointerX` | `number \| undefined` | Client x of the click, when `openedBy` is `"pointer"`. |
 | `setValue(v)` | | Record a value. Does not write it: a commit does. |
 | `commit()` / `cancel()` | | End the edit, with or without writing. |
 | `commitAndPass(e)` | | Commit and hand the key back to the grid, which is how Tab moves on. Rarely needed — the grid already does this for Tab. |
+
+The four functions belong to **this** edit. Called after it has ended — by a server lookup that
+answers late — they write nothing and leave the edit that is open by then alone.
 
 Return `{ element, focus?, destroy? }` instead of a bare element when the editor owns something
 beyond that element:
@@ -1192,7 +1228,7 @@ what `getRowKey` returns.
 |---|---|---|
 | `getRows()` | `readonly R[]` | What was given to the grid. |
 | `getVisibleRows()` | `readonly R[]` | What is on screen — after filtering and sorting. |
-| `setRows(rows)` | `void` | Keeps the scroll position and repaints without a teardown. |
+| `setRows(rows)` | `void` | Keeps the scroll position and repaints without a teardown. After an edit in a sorted or filtered grid it also keeps the order of the rows already shown — see [Editing](#editing). |
 | `getColumns()` | `Column<R>[]` | Without the checkbox column — that one is the grid's. |
 | `setColumns(columns)` | `void` | Validated exactly as at `create()`, against the current rows. To change the data set, pass `columns` and `rows` to one `setOptions()` call: the new columns are then checked and measured against the new rows. |
 
@@ -1215,7 +1251,8 @@ grid.deleteRows(["3", "7"]);
 ```
 
 On a sorted or filtered grid the row order is held still for an insert, so a new row appears where
-it was put instead of sorting away or failing the filter. The next sort change releases it.
+it was put instead of sorting away or failing the filter. The next change of the sort, the search or
+the filters releases it.
 
 ### Sorting and search
 
@@ -1368,9 +1405,9 @@ scrolled out from under an open popover re-anchors it to a different row.
 |---|---|---|
 | `copySelection(mode?)` | `Promise<boolean>` | The programmatic path, and it can be refused. |
 | `getSelectionText(mode?)` | `string` | Without going near the clipboard. |
-| `paste()` | `Promise<boolean>` | Reading the clipboard is permission-gated. |
+| `paste()` | `Promise<boolean>` | Reading the clipboard is permission-gated. Pastes into the cells that were selected at the call, not at the answer. |
 | `pasteText(text)` | `boolean` | No clipboard involved. |
-| `cut()` | `Promise<boolean>` | Copy then clear. Clears nothing unless the grid is editable. |
+| `cut()` | `Promise<boolean>` | Copy then clear — the cells that were selected at the call. Clears nothing unless the grid is editable. |
 
 ```ts
 type CopyMode = "copy" | "copyWithHeaders" | "copyAsJson" | "copyAsHtmlTable";
@@ -1599,7 +1636,7 @@ Which callbacks can **veto** by returning `false`, and which are notifications:
 | `onDeleteRows` | Before the delete | ✅ |
 | `onAddColumns` | Before the insert | ✅ |
 | `onDeleteColumns` | Before the delete | ✅ |
-| `onInvalidEdit` | After a rejection | — |
+| `onInvalidEdit` | After a rejection, or after the row or column of an open edit was removed | — |
 | `onSelectionChange` | After | — |
 | `onFocusChange` | After | — |
 | `onSortChange` | After — one `SortColumn`, or an array with `multiSort: true` | — |
@@ -1622,7 +1659,14 @@ interface CellEditEvent<R> {
     colIndex: number;
 }
 
-interface InvalidEditEvent<R> { value: any; row: R; column: Column<R>; rowIndex: number; colIndex: number }
+interface InvalidEditEvent<R> {
+    value: any;          // what was typed or pasted
+    row: R;              // as the grid last knew it, when it has been removed
+    column: Column<R>;
+    rowIndex: number;    // -1 for a row that is not displayed any more
+    colIndex: number;    // -1 likewise
+    reason: "invalid" | "rowRemoved" | "columnRemoved";
+}
 interface AddRowsEvent<R>     { rows: R[]; index: number }
 interface DeleteRowsEvent<R>  { rows: R[]; rowKeys: string[] }
 interface AddColumnsEvent<R>  { columns: Column<R>[]; index: number }

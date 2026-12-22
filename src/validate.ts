@@ -261,7 +261,7 @@ export function inferGetRowKey<R>(rows: readonly R[]): (row: R) => string {
             if (row === null || row === undefined) return "";
             return typeof row === "object" ? objectKey(row) : String(row);
         };
-        inferredKeyChecks.set(getObjectKey, () => {}); // one key per object cannot repeat
+        inferredKeys.set(getObjectKey, { check: () => {} }); // one key per object cannot repeat
         return getObjectKey;
     }
 
@@ -292,17 +292,21 @@ export function inferGetRowKey<R>(rows: readonly R[]): (row: R) => string {
         );
     };
     check(rows);
-    inferredKeyChecks.set(getRowKey, check);
+    inferredKeys.set(getRowKey, { check, idOf: propertyKey });
     return getRowKey;
 }
 
 /** What `String()` makes of an `id` that is not there. */
 const MISSING_ID: ReadonlySet<string> = new Set(["undefined", "null"]);
 
-/** The re-check behind each key function `inferGetRowKey` made — what tells one from a host's. */
-const inferredKeyChecks = new WeakMap<
+/** What is behind each key function `inferGetRowKey` made — and what tells one from a host's. */
+const inferredKeys = new WeakMap<
     object,
-    (rows: readonly any[], force?: boolean) => void
+    {
+        check: (rows: readonly any[], force?: boolean) => void;
+        /** The `id` the key was read from, before repeated ones are told apart. */
+        idOf?: (row: any) => string;
+    }
 >();
 
 /**
@@ -314,9 +318,18 @@ export function recheckInferredRowKey<R>(
     rows: readonly R[],
     force?: boolean,
 ): boolean {
-    const check = inferredKeyChecks.get(getRowKey);
-    check?.(rows, force);
-    return check !== undefined;
+    const inferred = inferredKeys.get(getRowKey);
+    inferred?.check(rows, force);
+    return inferred !== undefined;
+}
+
+/**
+ * The `id` an inferred key was read from, which rows may share. `undefined` for a row without one
+ * and for a host's own `getRowKey`.
+ */
+export function inferredRowId<R>(getRowKey: (row: R) => string, row: R): string | undefined {
+    const id = inferredKeys.get(getRowKey)?.idOf?.(row);
+    return id === undefined || MISSING_ID.has(id) ? undefined : id;
 }
 
 /** Warn when a host's own `getRowKey` returns one key for two rows. Its word is still taken. */

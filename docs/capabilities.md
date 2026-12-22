@@ -67,12 +67,17 @@ horizontal ones stay with the caret.
 The row that ArrowDown adds off the bottom is taken back if the focus leaves it without anyone
 typing in it, so holding the key to read the end of a grid does not leave a blank row behind.
 
-**An edit freezes the row order**, so the row being typed into cannot jump away — and that freeze
-is released by a change to search, filters *or* sort, through `RowsModel.refilterRows()`. It used
-to be released only by a sort, which left filtered-out rows on screen after an edit;
-`updateRows()` short-circuits into `updateFrozenRows()` while frozen, which adopts new row objects
-in place and re-filters nothing. Only a browser could find it: it takes an edit, then a filter
-change, then a look at what is actually on screen.
+**An edit freezes the row order**, so the row being typed into cannot jump away. `RowsModel` owns
+both ends of that: it starts when an editor opens or a batch of writes begins, and ends with a
+change to search, filters *or* sort, with a row set that has none of the displayed rows, or with an
+edit that changed nothing. While frozen, `setRows()` drops the rows that are gone and shows the new
+ones (`steadyRows`).
+
+**A write never goes by position.** The open edit is a session that knows its row and column by key,
+and every multi-cell write — paste, cut, Delete, boolean toggles — is one batch in `WriteModel` that
+names its cells before the first `onEdit` runs. So a host may replace its rows inside `onEdit`, or
+under an open editor, and the value still lands in the cell the user meant. The editor moves with
+its row, keeping the focus and the caret.
 
 ### The options editor
 

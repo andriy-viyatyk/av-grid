@@ -144,10 +144,15 @@ export class SortColumnModel<R> {
             this.model.models.rows.refilterRows();
         }
 
-        this.model.options.onSortChange?.(this.reported);
-        // The header cell of every column shows a sort indicator, so the whole header row is
-        // dirty — one row, not the viewport.
-        this.model.update({ rows: [0] });
+        try {
+            this.model.options.onSortChange?.(this.reported);
+        } finally {
+            // The header cell of every column shows a sort indicator, so the whole header row is
+            // dirty — one row, not the viewport.
+            this.model.update({ rows: [0] });
+            // A new sort ends a held order, and the row being edited may be filtered away by that.
+            this.model.models.editing.settle();
+        }
     };
 
     private onDataChange = (e: AVGridDataChangeEvent): void => {
