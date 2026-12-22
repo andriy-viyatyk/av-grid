@@ -1454,6 +1454,56 @@ describe("a filter or a sort on a hidden column survives the column being hidden
     });
 });
 
+describe("a sort whose column is not in the grid", () => {
+    const names = [{ key: "name" }];
+    const orphaned = (options: any) => {
+        const onSortChange = vi.fn();
+        const grid = create({ rows: people, columns: [...names, { key: "id" }], onSortChange, ...options });
+        grid.setColumns(names);
+        return { grid, onSortChange };
+    };
+    const shown = (grid: any) => grid.getVisibleRows().map((r: any) => r.name);
+
+    it("stays, and is accepted back as it is and in the other direction", () => {
+        const { grid, onSortChange } = orphaned({ sort: { key: "id", direction: "desc" } });
+        expect(shown(grid)).toEqual(["Grace", "Alan", "Ada"]);
+        grid.setSort(grid.getSort());
+        grid.setOptions({ sort: grid.getSort() });
+        grid.setOptions({ columns: [...names], sort: grid.getSort() });
+        expect(onSortChange).not.toHaveBeenCalled();
+        grid.setSort({ key: "id", direction: "asc" });
+        expect(shown(grid)).toEqual(["Ada", "Alan", "Grace"]);
+        expect(onSortChange).toHaveBeenCalledTimes(1);
+    });
+
+    it("is the sort the grid has now, not the one it was created with", () => {
+        const { grid } = orphaned({});
+        expect(() => grid.setSort({ key: "id", direction: "asc" })).toThrow('Unknown column "id" in `sort`');
+        grid.setColumns([...names, { key: "active" }]);
+        grid.setSort({ key: "active", direction: "desc" });
+        grid.setColumns(names);
+        grid.setOptions({ sort: grid.getSort() });
+        grid.setSort({ key: "name", direction: "asc" });
+        expect(() => grid.setOptions({ sort: { key: "active", direction: "desc" } })).toThrow(
+            'Unknown column "active" in `sort`. Available columns: name.',
+        );
+        expect(grid.getSort()).toEqual({ key: "name", direction: "asc" });
+    });
+
+    it("is one level of a multi-sort", () => {
+        const { grid, onSortChange } = orphaned({ multiSort: true, sort: [{ key: "id", direction: "desc" }] });
+        grid.setSort(grid.getSort());
+        expect(onSortChange).not.toHaveBeenCalled();
+        const next = [{ key: "name", direction: "asc" }, ...(grid.getSort() as any)] as any;
+        grid.setSort(next);
+        expect(grid.getSort()).toEqual(next);
+        expect(() => grid.setSort([...next, { key: "nmae", direction: "asc" }])).toThrow(
+            'Unknown column "nmae" in `sort[2]`. Available columns: name.',
+        );
+        expect(() => create({ rows: people, columns: names, sort: { key: "nope", direction: "asc" } })).toThrow('"nope"');
+    });
+});
+
 describe("disableColumnReorder", () => {
     // Task 58. A grid whose column order is the data's order — a pivot with one column per
     // period — turns the header drag off by the host's choice, the way groups and pinning
@@ -1609,7 +1659,8 @@ describe("treeColumn — the tree gutter on one column", () => {
         expect(parts(leaf)).toEqual(["avg-tree-indent", "avg-tree-indent", "avg-tree-stub", "avg-tree-content"]);
         expect(leaf.children[0]!.hasAttribute("data-first")).toBe(true);
         expect(leaf.children[1]!.hasAttribute("data-first")).toBe(false);
-        expect((leaf.children[0] as HTMLElement).style.width).toBe("16px");
+        // No width of its own: `--avg-tree-indent` decides, and is 16px when nobody sets it.
+        expect((leaf.children[0] as HTMLElement).style.width).toBe("");
         expect(leaf.hasAttribute("aria-expanded")).toBe(false);
 
         const closed = labelCell(grid, 3);
@@ -1631,6 +1682,9 @@ describe("treeColumn — the tree gutter on one column", () => {
         expect(parts(labelCell(none, 0))).toEqual(["avg-tree-content"]);
         expect(parts(labelCell(none, 2))).toEqual(["avg-tree-indent", "avg-tree-indent", "avg-tree-content"]);
         expect((labelCell(none, 2).children[0] as HTMLElement).style.width).toBe("24px");
+        none.setOptions({ treeColumn: treeOf({ m1: true }, { chevrons: false }) });
+        await settle();
+        expect((labelCell(none, 2).children[0] as HTMLElement).style.width).toBe("");
 
         // The always-expanded first level: roots start flush, their children keep a guide and
         // a chevron.

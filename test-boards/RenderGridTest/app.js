@@ -7,7 +7,7 @@
  * property — dragging or scrolling at row 99,000 must cost what it costs at row 100.
  *
  * Everything is also reachable from `window.bench` so an agent can drive it with
- * browser_evaluate instead of clicking.
+ * `editor.evaluate()` instead of clicking.
  */
 
 import { RenderGrid } from "./lib/render-grid.js";

@@ -20,10 +20,9 @@
         .pill { padding: 1px 8px; border-radius: 10px; background: #eef; font-size: 12px; }
         .pill.hot { background: #fee; color: #a00; }
         .bar { display: inline-block; height: 10px; background: #4c9; vertical-align: middle; }
-        /* Note the `.avg-data-cell` in front. The grid's stylesheet is injected at create()
-           time, so it lands *after* this block in the document — and `.avg-data-cell` setting
-           `color` is exactly as specific as a bare `.low`, so the later rule would win. One
-           extra class settles it. */
+        /* Note the `.avg-data-cell` in front. The library's rule is `.avg-grid .avg-data-cell`, two
+           classes, so a bare `.low` would lose to it. Two of ours win, because the library puts
+           its stylesheet before this one. */
         .avg-data-cell.low { color: #c00; font-weight: 600; }
         button.send { font: inherit; font-size: 12px; padding: 0 6px; }
     </style>

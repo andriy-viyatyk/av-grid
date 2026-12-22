@@ -25,7 +25,7 @@
  * ```
  *
  * This class is a *façade*: it owns the wiring between the model layer (`src/model/`) and the
- * virtualization engine (`src/render/`), and exposes the small set of methods a host needs.
+ * virtualization engine (`av-render-grid`), and exposes the small set of methods a host needs.
  * There is deliberately no required call order — every option can be given at `create()` or
  * later through the matching setter, and both paths run the same code.
  *
@@ -425,8 +425,8 @@ export class AVGrid<R = any> {
     }
 
     /**
-     * Replace the rows. Keeps the scroll position and repaints without a teardown; the
-     * engine reuses every cell element that is still on screen.
+     * Replace the rows. Keeps the scroll position, an open editor and, while the user is editing, the
+     * order of the rows. The engine reuses every cell element that is still on screen.
      */
     setRows(rows: readonly R[]): void {
         validateRows<R>(rows, "grid.setRows([])");
@@ -495,7 +495,7 @@ export class AVGrid<R = any> {
      *
      * Returns the rows that went in — empty when `onAddRows` refused them. On a sorted or
      * filtered grid the row order is held still, so a new row appears where it was put instead
-     * of sorting away or failing the filter; the next sort change releases it.
+     * of sorting away or failing the filter, until the sort, the search or a filter changes.
      *
      * Unlike the user-facing affordances, this does not need `canAddRows`.
      */
@@ -568,7 +568,12 @@ export class AVGrid<R = any> {
         return this.model.models.sortColumn.reported;
     }
 
-    /** Set or clear the sort. Pass `undefined` (or `[]` in `multiSort` mode) for unsorted. */
+    /**
+     * Set or clear the sort. Pass `undefined` (or `[]` in `multiSort` mode) for unsorted.
+     *
+     * A sort outlives its column, and the one the grid has is always accepted back. Any other key
+     * that no column has throws.
+     */
     setSort(sort: SortState | undefined): void {
         if (!this.alive("grid.setSort()")) return;
         // The full column set, `hidden` included — the same set `create()` validated against. A
@@ -578,6 +583,7 @@ export class AVGrid<R = any> {
                 sort ?? undefined,
                 this.model.options.columns,
                 this.model.options.multiSort,
+                this.model.options.sort,
             ),
         );
     }
@@ -1155,7 +1161,7 @@ export class AVGrid<R = any> {
      * geometry.
      *
      * ```js
-     * grid.data.setRows(filtered);
+     * grid.setRows(filtered);
      * grid.scrollToRowAfterPaint(matchIndex, "center");
      * ```
      *

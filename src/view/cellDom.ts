@@ -1,11 +1,10 @@
 /**
- * The two DOM operations every cell performs on every paint.
+ * What every cell does to its element on every paint, besides the engine's `applyCellStyle`.
  *
- * Both exist to avoid an allocation. They look trivial; they are on the hottest path in the
- * library, called for each of the ~250 cells a full repaint touches.
+ * Both functions exist to avoid an allocation. They look trivial; they are on the hottest path in
+ * the library, called for each of the ~250 cells a full repaint touches.
  */
 
-import type { CellStyle } from "av-render-grid";
 import type { ClassValue } from "../types";
 
 /**
@@ -40,28 +39,4 @@ export function setText(el: HTMLElement, text: string): void {
         el.textContent = "";
         el.appendChild(document.createTextNode(text));
     }
-}
-
-/**
- * Position and size a cell from the geometry the engine computed.
- *
- * Written property by property with a read-before-write guard: assigning an unchanged value
- * still marks the element dirty for style recalculation in some engines, and the comparison
- * is far cheaper than the recalc. `display` and `position` come from the stylesheet, so only
- * the four numbers are written here.
- */
-export function applyCellStyle(el: HTMLElement, style: CellStyle): void {
-    const s = el.style;
-
-    const left = `${style.left}px`;
-    if (s.left !== left) s.left = left;
-
-    const top = `${style.top}px`;
-    if (s.top !== top) s.top = top;
-
-    const width = `${style.width}px`;
-    if (s.width !== width) s.width = width;
-
-    const height = `${style.height}px`;
-    if (s.height !== height) s.height = height;
 }

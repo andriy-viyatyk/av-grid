@@ -9,7 +9,7 @@
  * back through the existing callbacks; a host that wants to *drive* the grid reaches the real
  * instance through the `ref` and calls the documented methods. There is no controlled-prop
  * machinery here — though `sort`, `filters`, `selected` and `searchString` are ordinary options,
- * so a host may hold those in React state and echo them straight back down. See `docs/react.md`.
+ * so a host may hold those in React state and echo them straight back down. See `docs/react-api.md`.
  *
  * Three update lanes, diffed once per commit:
  *

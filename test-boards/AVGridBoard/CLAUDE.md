@@ -18,20 +18,20 @@ npm run build:board          # from C:\av-grid — bundles src/ into this board'
 ```
 
 Then open the board in Persephone. After editing board files, apply the changes with
-`board_refresh { pageId }` — boards do not auto-reload. After editing `src/`, run
+`pages[id].editor.reload()` — boards do not auto-reload. After editing `src/`, run
 `npm run build:board` first.
 
 `lib/` is a **build artifact and is gitignored**.
 
-> **Building another board?** Read `read_guide("boards")` first — it is the Persephone MCP
-> documentation for how boards work — then scaffold with the `create_board` tool so the board
+> **Building another board?** Read `persephone://guides/boards` first — it is the Persephone MCP
+> documentation for how boards work — then scaffold with the `boards.createBoard()` call so the board
 > is auto-trusted.
 >
 > **Why `AVGridBoard` and not `AVGridTest`?** Trust is granted per board *path*, and a board
 > Persephone did not create is untrusted — it renders a "Trust board" prompt instead of the
-> page, and `browser_evaluate` cannot reach it. `create_board` scaffolds a board that is
+> page, and `pages[id].editor.evaluate()` cannot reach it. `boards.createBoard()` scaffolds a board that is
 > trusted from the start, and it refuses a name that already exists. So: **create the folder
-> with `create_board`, then write your files into it.** Do not hand-create a board folder and
+> with `boards.createBoard()`, then write your files into it.** Do not hand-create a board folder and
 > expect to drive it.
 
 ## Drive it as an agent
@@ -111,7 +111,7 @@ the grid looks wrong here the bug is in `src/styles/av-grid.css.ts` — which is
   and, more importantly, `cleared: true` — every class **gone** once its hook is removed and back
   when it returns, which is the pool trap and is invisible to happy-dom. Note it strips and
   restores the hooks by `setOptions`, so a script that stops halfway leaves the grid unstyled;
-  `board_refresh` puts it back.
+  a reload of the board puts it back.
 - **Task 60** — the *Row h* / *Header h* fields apply `rowHeight` / `headerHeight` live to whichever
   grid is up (a blank header field sends `undefined` = follow the rows); `createGrid` and `treeGrid`
   read them at build. `measureHeaderHeight()` is the gate: 100k rows at 56px with a three-line
@@ -244,7 +244,7 @@ the grid looks wrong here the bug is in `src/styles/av-grid.css.ts` — which is
   the list holds. It also reports `themed`, comparing the popover's background with the board's —
   the check that exists because a native `<select>` would fail it. One trap: the driver mutates
   `grid.model.data.columns[i].options` and puts the column back afterwards, so a script that stops
-  halfway leaves 10,000 options behind; `board_refresh` clears it.
+  halfway leaves 10,000 options behind; a reload of the board clears it.
 - **The context menu** — `measureContextMenu(count)` right-clicks a cell twice: once with a
   single cell focused, once with all `count` rows selected. Both must read `gridDirty: 0` and
   `gridMutations: 0`, and the two `ms` must be within noise of each other — that is the whole
@@ -296,7 +296,7 @@ The second is the task-9 requirement in one line: **theming is CSS, never JavaSc
 - **Check `document.hidden` before believing any timing from this board.** A backgrounded webview
   is throttled and `requestAnimationFrame` does not run at all, so anything awaiting `settle()`
   hangs and every measurement inflates: the same 100k-row filter pass read **14.0 ms hidden and
-  1.7 ms visible**, identical code. `browser_evaluate` still works while hidden, which is what
+  1.7 ms visible**, identical code. `pages[id].editor.evaluate()` still works while hidden, which is what
   makes this worth a line — the numbers come back, they are just wrong. Pure computation can be
   measured that way if the ratio is what matters; anything counting paints cannot.
 - **`measurePaintCost` samples 300 steps, not 40.** A paint costs well under a millisecond, so
@@ -319,5 +319,5 @@ The second is the task-9 requirement in one line: **theming is CSS, never JavaSc
 
 ## Reference
 
-Persephone board API (`persephone.*`, the `--p-*` theme contract, `browser_*` testing):
-`read_guide("boards")`.
+Persephone board API (`persephone.*`, the `--p-*` theme contract, testing):
+`persephone://guides/boards`.

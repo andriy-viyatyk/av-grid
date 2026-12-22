@@ -16,7 +16,7 @@
  *
  * Everything hangs off `window.scrollLoss` so a session runs without clicking. The rig is a
  * board file rather than a pasted snippet because both faces have to be measured twice — once
- * before the fix and once after — and `board_refresh` wipes anything stored on `window`.
+ * before the fix and once after — and a reload of the board wipes anything stored on `window`.
  */
 
 import { RenderGrid } from "./lib/render-grid.js";

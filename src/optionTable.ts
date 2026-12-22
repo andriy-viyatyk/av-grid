@@ -167,8 +167,8 @@ const OPTION_TABLE: OptionTable = {
         apply: ({ model }) => model.models.sortColumn.normalizeArity(),
     },
     sort: {
-        resolve: (sort, next) => {
-            const checked = validateSort(sort, next.columns, next.multiSort);
+        resolve: (sort, next, current) => {
+            const checked = validateSort(sort, next.columns, next.multiSort, current?.sort);
             // Unsorted is `undefined` in either mode.
             return Array.isArray(checked) && !checked.length ? undefined : checked;
         },

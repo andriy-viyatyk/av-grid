@@ -3,8 +3,7 @@
 Everything else in av-grid is ordinary code. These three are not — each is easy to break with a
 change that looks like a cleanup, and breaking any one costs the project its reason to exist.
 
-[`CLAUDE.md`](../CLAUDE.md) states the rules; this file records *why* each one exists and what it
-cost to learn. Read it before changing anything under `packages/render-grid/src/render/` (the engine, `av-render-grid`) or `src/view/`.
+[`CLAUDE.md`](../CLAUDE.md) states the rules; this file has the reasons. Read it before changing anything under `packages/render-grid/src/render/` (the engine, `av-render-grid`) or `src/view/`.
 
 ---
 
@@ -74,12 +73,12 @@ editor is repainted as another coordinate, covers a short scroll and misses a lo
 editor was left attached to nothing. The fix is to ask the render window on the scroll
 (`onViewportScrolled`) rather than to wait for a paint that will not come.
 
-### Whatever a renderer returns, the stylesheet has to position it absolutely
+### The renderer puts the cell in its place
 
-The engine writes `top` and `left`; nothing writes `position`. A cell class that forgets it lays
-out in flow, which looks correct at the top of a list — the inline width forces a wrap — and shows
-an empty band everywhere below, while every benchmark stays green, because a paint costs the same
-whether or not the row ended up where it was told. `VirtualList` shipped that way in task 14b.
+The engine computes `p.style` and does not write it. A renderer calls `applyCellStyle(el, p.style)`, which
+writes the four numbers and `position: absolute`. A cell without it lies in normal flow, which looks
+right at the top of a list and shows an empty band everywhere below, while every benchmark stays green,
+because a paint costs the same wherever the row ended up.
 
 ### The same trap one level out: sizing, not just position
 
@@ -94,7 +93,7 @@ whatever width the grid ended up.
 
 ## 3. Listeners go on the root, never on a cell
 
-`GridInteractions` binds ten listeners for the whole grid and resolves each event by reading
+`GridInteractions` binds its listeners once, on the root and the viewport, and resolves each event by reading
 `data-row` / `data-col` / `data-column-key` off the nearest cell.
 
 This is not a micro-optimization — it is a correctness requirement of pooling. An element that was

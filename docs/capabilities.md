@@ -1,12 +1,12 @@
 # What the grid does today, and what it measures
 
-The state of av-grid, by subsystem rather than by task order. Every number here was measured in a
-real browser on one of the [test boards](boards.md) — none is an estimate. The full history, and
+How av-grid works, by subsystem, for whoever changes it. What a page can use is in [`api.md`](api.md) and is
+not repeated here in full. Every number was measured in a real browser on one of the
+[test boards](boards.md) — none is an estimate. The full history, and
 the measurements that mislead if taken carelessly, is in
 [`tasks/benchmark-results.md`](../tasks/benchmark-results.md).
 
-For the public surface see [`api.md`](api.md); for the rules that keep the numbers where they are,
-[`invariants.md`](invariants.md).
+For the rules that keep the numbers where they are see [`invariants.md`](invariants.md).
 
 ---
 
@@ -114,10 +114,7 @@ modal `<dialog>` cancels the edit without closing the dialog.
 ### Column widths
 
 **A column that omits `width` is sized from its content** whether the columns were inferred or
-written out by hand. For a long time only the inference path did it, so naming your own columns —
-which is what anyone does the moment they want a header label — silently gave every one of them a
-flat 140 px, against a doc that had always promised detection. The first host to hit it re-ran the
-exported `inferColumns()` over a probe of display text purely to copy the widths back off it.
+written out by hand.
 
 The measurement is by character count over 50 rows, not by text metrics: laying out the rows to
 size a column would cost more than the first paint. It reads `columnDisplayValue`, so a
@@ -128,26 +125,24 @@ made from being the narrowest thing on screen at the moment it most needs room.
 
 A percentage width (`width: "35%"`) is measured against what is left after the fixed columns and
 the vertical scrollbar, and re-resolves on every resize. One is enough to fit the grid to its
-container. It is never less than 20 px: with fixed columns that fill the viewport by themselves, a
-`"50%"` column used to get **0 px**, and now the grid scrolls sideways to it.
+container. It is never less than 20 px; when fixed columns fill the viewport by themselves, the grid
+scrolls sideways to it.
 
 `fitToWidth` drops the trailing slack and the sideways scrolling, and stretches nothing: two columns of
-150 px in a viewport of 600 stay 150 px. When the columns do not fit after all, the viewport scrolls
-again; it was `overflow-x: hidden` before, so the wheel and the trackpad could not reach the columns
-past the edge, only the thumb.
+150 px in a viewport of 600 stay 150 px. When the columns do not fit after all, the viewport scrolls.
 
-That was not always true: `calcInnerSize` adds 20 px of slack past the last column so it can scroll
-clear of the edge, and dropped it only under `fitToWidth` — so a percentage column got a perfect
-fit **and** the slack on top, which is a horizontal scrollbar by construction. `hasPercentLength()`
-now decides `columnsFitted`, which the geometry and the dirty-set check read in place of the
-option.
+A percentage column has no trailing slack either: `hasPercentLength()` decides `columnsFitted`, which the
+geometry and the dirty-set check read in place of the option. The slack on top of a perfect fit would be
+a horizontal scrollbar by construction.
 
----
+### The layout is data
 
-**The layout is data.** `getColumnState()` is order, width and visibility as plain JSON, and
+`getColumnState()` is order, width and visibility as plain JSON, and
 `applyColumnState()` puts it onto the columns there are now: unknown keys are skipped, new columns stay
 beside their neighbor, pinned ones at their edge. `onColumnResizeEnd` fires once at the end of a drag,
 and `onColumnsChange` names the source, so a host saves what the user did and not what it did itself.
+
+---
 
 ## Pinned columns
 
@@ -155,11 +150,7 @@ and `onColumnsChange` names the source, so a host saves what the user did and no
 `pinned: "right"` the *trailing* run — **data columns that happen to be sticky**, keeping sort,
 filter, edit, copy, focus and resize; the one loss is drag-reorder (left: fixed in place; right:
 within the band only). `isStatusColumn` is the separate *chrome* flag — the checkbox, a row number
-— which is what turns those affordances off. (Through 2.7.x `pinned: "left"` meant chrome too;
-task 53 split sticky from chrome so an identity column can stay visible and stay a data column —
-the keyboard focus clamp now lands past chrome rather than past the sticky band, verified live:
-grip drag 160 → 220 px with the scrolling band re-anchored to the new edge, pointer focus and
-range copy from the pinned column, the checkbox unchanged.) The engine
+— which is what turns those affordances off. The engine
 already maintained all eight sticky regions; the grid layer's wiring is one count each way
 (`stickyLeft` = the last left-pinned index + 1, `stickyRight` = the trailing run length), both
 computed over the **visible** columns so a hidden pinned column just shortens its run.
@@ -173,11 +164,8 @@ coordinate seam. Drag-reorder refuses a drop that would cross the boundary — n
 kept — and works inside the band; the right-pinned resize grip sits on the column's *left* edge and
 dragging it left widens (90 → 130 px, measured).
 
-Shipping it found and fixed an engine defect: a column pinned or unpinned **migrates** its live
-cell between regions in one paint, and `syncRegion` evicted it — a `removeChild` against the wrong
-parent in one sync order, an on-screen element released into the pool in the other. `paint()` now
-builds the union of every region's next set and evicts only what is in none. The gate did not move
-(0.79 / 0.92× warm, 0-mutation full repaint).
+A column that is pinned or unpinned **migrates** its live cell between regions in one paint. So `paint()`
+builds the union of every region's next set and evicts only what is in none.
 
 ---
 
@@ -281,8 +269,7 @@ rather than smooth, tinted from `--avg-tree-spinner` and stopped (not hidden) un
 
 **Pooling-safe by construction.** The gutter is synced in place — a cell recycled from depth 8 to
 depth 2 loses six guides, the slot is swapped, nothing is rebuilt — and the content host follows the
-same rules every cell follows (`written` skips an unchanged `render` string — true since 2.11.2;
-before task 62 the host was emptied and rebuilt on every paint, see `plan-done-16.md`). The slot is
+same rules every cell follows (`written` skips an unchanged `render` string). The slot is
 its own small pool with the same rule: the spinner's markup must be cleared by the branch that puts
 the chevron back, or a row returns from its fetch still spinning — and the header, which shares the
 cell pool, now clears the tree's `aria-expanded` and `aria-busy` when it takes an element over. Measured on
@@ -296,18 +283,13 @@ copy and static-shape checks pass.
 
 ## Selection, focus and the pointer
 
-**DOM focus lands on the root from any press inside the grid.** It used to be done by the branch
-that resolved a *data cell*, so a press on a header, on the empty area past the last row, or on the
-band a status column occupies left focus wherever it had been — and since the keyboard is bound to
-the root, sorting by clicking a header killed the arrow keys until something else focused it. It is
-now the first thing `pointerdown` does, and skips only a press that lands on a control which takes
+**DOM focus lands on the root from any press inside the grid**, a header and the empty area included,
+because the keyboard is bound to the root. It is the first thing `pointerdown` does, and skips only a press that lands on a control which takes
 focus itself, because stealing it there would close the editor the press was opening.
 
-**The row highlight follows the pointer everywhere it should.** It read `mousemove`, and
-`onCellPointerDown` calls `preventDefault()` to stop the browser starting a text selection — which
-**suppresses the compatibility mouse events for the rest of that pointer's stream**, so a range
-drag delivered no `mousemove` at all and the highlight stayed on the cell the drag began from until
-the button came up. It reads `pointermove` now.
+**The row highlight reads `pointermove`, not `mousemove`.** `onCellPointerDown` calls `preventDefault()` to
+stop the browser starting a text selection, and that suppresses the compatibility mouse events for the
+rest of that pointer's stream.
 
 A wheel scroll under a stationary pointer re-resolves the row *after* the paint, on the scroller's
 own `scroll` event — before the paint the hit test returns the row that *was* there. The gate is
@@ -439,11 +421,11 @@ There is no `columnNoun`; nothing has asked to rename those.
 
 ---
 
-## Customization — the seven host hooks
+## Customization — the host hooks
 
-All seven are documented in [`api.md`](api.md#customization-at-a-glance), demonstrated together in
-[`examples/10-customization.html`](../examples/10-customization.html), and checked as **20 pass/fail
-claims** by [`CustomizationBoard`](../test-boards/CustomizationBoard/CLAUDE.md).
+Documented in [`api.md`](api.md#customization-at-a-glance), demonstrated together in
+[`examples/10-customization.html`](../examples/10-customization.html), and checked claim by claim by
+[`CustomizationBoard`](../test-boards/CustomizationBoard/CLAUDE.md).
 
 ### The four class hooks
 
@@ -457,8 +439,7 @@ restores exactly those counts. That is the pool trap, and no happy-dom test can 
 The cost is **+0.012 ms on a full repaint of every visible cell and 0 DOM mutations** — measured as
 alternating pairs, because timed in blocks the bare grid came back *slower* than the hooked one.
 
-There is no row element to hang a class on, by design, so `rowClass` lands on each of the row's
-cells; and a host rule has to out-specify `.avg-data-cell`, so write `.avg-data-cell.overdue`.
+There is no row element to hang a class on, by design, so `rowClass` lands on each of the row's cells.
 
 ### `Column.editor` — a custom cell editor
 
@@ -476,9 +457,6 @@ date picker take the focus without closing the edit underneath it. A column with
 it whatever its `dataType`, including `boolean`, which then shows a tick and no checkbox, because
 the checkbox's press toggles and would make the editor unreachable.
 
-The broken `editRender` is gone: it was handed a `CellContext`, so whatever it drew had no way to
-record a value or end the edit.
-
 ### `Column.filter` — a custom filter type
 
 Takes a definition — `{ name, create, label, match }`, plus `serialize` / `deserialize` if the
@@ -495,14 +473,13 @@ instead of silently matching nothing.
 **A host `match` is *cheaper* than the built-in test it replaces — and 56× more expensive written
 the obvious way.** On 100,000 rows: a definition whose `getValue` parses its bounds once and whose
 `match` is two numeric comparisons filters in **1.7 ms** against **2.1 ms** for the built-in
-`"options"` test, which resolves each row through `filterValue` and `optionMatches` before it
-reaches `===`. The same date-range filter re-parsing its bounds inside `match` takes **90 ms**.
+`"options"` test, which resolves the value of each row first. The same date-range filter re-parsing its bounds inside `match` takes **90 ms**.
 That is why there is no `prepare`-style second hook: the value is data the definition controls, and
 putting the parsed form in it is the whole optimization.
 
 ### `Column.copyValue` — what a cell copies
 
-Used by every copy path — ctrl+C, ctrl+X, all four Copy as… modes, `getSelectionText()` — for the
+Used by every copy path for the
 cell whose screen form is a bar, a badge or an icon. It is **6× cheaper than the fallback it
 overrides** (0.20 ms against 1.24 ms for 1,000 cells), because reducing `render`'s markup to text
 costs an `innerHTML` write and a `textContent` read per cell.
@@ -536,10 +513,8 @@ what the projection does.
 ### Which hook feeds what
 
 [One table in `api.md`](api.md#which-hook-feeds-what) covers screen, sort, search, a filter's row
-test, a filter's option list, copy and paste, each with the order it tries. Writing it by reading
-the code rather than recalling it found **two documented claims that were false** — `formatValue`
-was said to feed sorting, and `dataType` to govern the comparator; neither does, because
-`defaultCompare` compares `row[key]` by its *runtime* type.
+test, a filter's option list, copy and paste, each with the order it tries. Two to remember: neither `formatValue` nor `dataType` reaches the sort, because `defaultCompare` compares
+`row[key]` by its *runtime* type.
 
 What a value reads as, becomes when typed, sorts as and equals is one module, `src/cellValue.ts`, and
 its test is the table of cases: `0`, `NaN`, `null`, dates, date strings, objects and the rest.
@@ -560,19 +535,14 @@ intact and remountable. It goes in as an *overlay*, which is what makes that pro
 and a listener bound to it survives both a repaint and a scroll long enough to evict every cell
 around it.
 
-Unlike an element a cell renderer returns, **the library positions this one** — a full-width band at
-the bottom of the content. There the engine writes `top` and `left` and the host adds `position`;
-here nothing writes anything, so an unpositioned element would lay out in flow among absolutely
-positioned cells and land at the top-left behind them, invisible and still hoverable. One class
-overrides the default, and no colour, size or padding is set, because only the host knows what the
-grid's background is.
+**The library positions it**, as a full-width band at the bottom of the content. In normal flow it would land
+at the top left behind the absolutely positioned cells, invisible and still hoverable. One class overrides
+the default, and no colour, size or padding is set, because only the host knows what the grid's background is.
 
 **`whiteSpaceY`** exposes the trailing slack below the last row — 20 px by default, `0` to take it
-away, or as tall as a footer needs. The engine has always taken it and it was simply never exposed;
-splitting it out from `extraElement` is deliberate, because an element that silently changed the
-grid's geometry would be a footgun. `whiteSpaceX` is *not* exposed: the horizontal slack interacts
-with `fitToWidth` and percentage widths through the column-fitting arithmetic, which has already
-produced one spurious horizontal scrollbar, and nothing is asking for it.
+away, or as tall as a footer needs. It is an option of its own, because an element that silently changed
+the grid's geometry would be a trap. `whiteSpaceX` is *not* exposed: the horizontal slack interacts with
+`fitToWidth` and percentage widths through the column-fitting arithmetic.
 
 ---
 
@@ -587,8 +557,7 @@ cannot inherit from it, and an element's own definition shadows any ancestor's. 
 - **`--avg-*` on an ancestor is shadowed**
 - **`--avg-*` on the element itself wins**
 
-The docs used to say otherwise; running the theming example in a browser is what caught it. Whether
-the defaults should move to `:root` so an ancestor's `--avg-*` works is **still open**.
+Whether the defaults should move to `:root`, so that an ancestor's `--avg-*` works, is open.
 
 **On a board the grid looks like Persephone's own.** Four tokens name their `--p-*` counterparts
 rather than deriving values: the header band and the filter bar take `--p-bg-dark` (#181818 against
@@ -611,7 +580,7 @@ values; `color-mix` resolved in sRGB):
 | Header text on the header band | **14.17 : 1** | AA text, AAA |
 | Focus / selection outline (accent `#0078d4`) against the cell background | **4.53 : 1** | Non-text 3:1 |
 | Cell text on the 18% selection tint | **12.79 : 1** | AA text |
-| The blurred-grid selection outline (`--avg-text-muted`) | **4.54 : 1** | Non-text 3:1 |
+| The selection outline while the grid has no focus (`--avg-selection-border-blurred`) | **2.1 : 1** | None: quiet on purpose, so that it does not read as the focus |
 
 The focus indicator is the accent outline, present in both themes (on a board it takes `--p-accent`
 against `--p-bg`, which Persephone's own palette keeps above 3:1). **A consumer overriding tokens
@@ -644,14 +613,13 @@ What is there, all pinned by tests:
 - A filter's checklist is a listbox whose options are `aria-checked`, select-all is a checkbox that Tab
   reaches, filter chips are buttons, and a menu has menu roles.
 - The whole grid drives from the keyboard: Tab reaches it, the first navigation key lands on the
-  first cell, and navigation, range selection, editing, clipboard, the filter popover (**Alt+↓**,
-  the Excel gesture, added by this audit) and the context menu (the Menu key, now resolved to the
-  *focused* cell and anchored there, also from this audit) are all reachable without a pointer —
+  first cell, and navigation, range selection, editing, clipboard, the filter popover (**Alt+↓**)
+  and the context menu (the Menu key, at the focused cell) are all reachable without a pointer —
   the keyboard reference in `docs/api.md` is the audit list, and the board's `measureKeyboard()`
   drives it end to end.
 - **The named gap: sorting has no keyboard binding.** A header click is the only built-in
   gesture; a keyboard-first consumer sorts through its own UI and `setSort()`. Header cells are
-  not focusable — a header focus mode is a phase-11 question, not a quiet omission.
+  not focusable.
 - **Not announced:** a boolean cell and the row checkbox, which are drawn without a text, and the extent of
   a range selection, because cells carry no `aria-selected`.
 
@@ -664,8 +632,7 @@ bugs are invisible to the accessibility tree.
 
 **`getState()` answers "what is going on" in one line, and it survives `JSON.stringify`.** Every
 field is plain data — the columns are flattened to key/name/width plus sorted, filtered, editable
-and `hasRender` / `hasOptions`, because it used to hand back the live `Column[]` with its functions
-on it. There are no row objects anywhere: counts, keys and indices only, so logging a 100,000-row
+and `hasRender` / `hasOptions`. There are no row objects anywhere: counts, keys and indices only, so logging a 100,000-row
 grid stays readable and puts no host data in the line. A `viewport` block reports the window the
 engine believes is on screen and the size it thinks it has, `width: 0` being the answer to the
 commonest integration failure.
@@ -727,7 +694,7 @@ fires **no scroll event**, so nothing downstream notices. Measured on a 100,000-
 `scrollTop: 20000`: it came back at `0` with the model still at `20000`, **the entire viewport
 unpainted**, and it stayed blank until someone scrolled.
 
-The grid now recovers by itself, through two detectors, because neither covers both cases. A detach
+The grid recovers by itself, through two detectors, because neither covers both cases. A detach
 that spans a frame shows up as the grid measuring nothing. A host that removes and re-inserts within
 a **single task** — what a framework does when it moves a node during a commit — resets the scroller
 just the same but produces no observable size change at all (`resizeObserverSaw0x0: false`), so the
@@ -846,13 +813,6 @@ only at construction, and `AVGrid.setOptions` hands them on: with `growToHeight:
 measures its host again, without itself in it, and fills it or falls back to 400 px as at `create()`. A host whose layout changes after the grid exists — an autocomplete popup that resizes
 as its filtered list grows, a panel the user drags — gets a shell that follows.
 
-Before, these four were read once and never again, and there was no supported way to change them: a
-host would have had to reach into the grid's own elements, which are private. Measured, a
-`setOptions({ growToHeight: "150px" })` left the root at its original 400px with `max-height: unset`
-and `overflow-x` unchanged. Now the same call caps the root at exactly 150px, then 260px, then back
-to filling its host at 400px, and `growToWidth` / `fitToWidth` reach the container's `max-width` and
-`overflow-x`.
-
 The change reaches the geometry, not only the styles: a grid capped at 100px showing 5 rows,
 re-capped to 360px, shows **16**. It reuses the constructor's own style pass rather than restating
 what the fields mean, so the two paths cannot drift, and every write skips a value that has not
@@ -950,27 +910,3 @@ suppresses the dialog's `cancel`.
 typed words, in any order; option counts are rendered when supplied. **100,000 options
 mount in 4.4 ms with 11 rows in the DOM, scroll at 60 fps with a flat-cost ratio of 1.00×, and
 select-all across all of them costs 9 ms and one repaint.**
-
----
-
-## Documentation and examples
-
-**[`api.md`](api.md) is the complete public surface**, written for an agent reading it once
-mid-task: every option, every column field, every instance method, every callback (marked for which
-ones can veto by returning `false`), the filter API and its persistence, the keyboard map in four
-tables, the CSS custom properties with what each falls back to, and the DOM contract. It records
-the **naming decision** — `key` / `name`, no aliases, and why — so it is not relitigated, and it
-commits to the class names and `data-*` attributes as public while explicitly leaving the DOM
-*structure* free to change, because cells are pooled and their nesting already has. Every signature
-was read out of the source rather than recalled; two of them (`filterRows`, `rowsToCsvText`) were
-not what the obvious guess would have been.
-
-**[`examples/`](../examples/) holds seventeen runnable files**, one topic each, every one standalone
-and meant to be copied whole: minimal · columns · cell rendering · sorting and filtering ·
-selection and keyboard · editing · clipboard · theming · the 100k benchmark · customization ·
-host integration · React · a report shape · column groups · host-owned data · a modal dialog —
-and a Persephone board beside them. Each was opened in a real browser and driven, which is how three of them ended up
-different from how they were written. The benchmark reports **12.1 cells touched per paint at the
-top against 12.0 at row 99,000** — the exact number — next to the timing ratio, which swings
-0.8×–1.2× because a paint costs 0.1 ms. The board example was scaffolded, vendored and opened: it
-renders in Persephone's dark theme with **not one line of theming code and an empty `ui.log`**.

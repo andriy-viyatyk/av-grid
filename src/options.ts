@@ -53,8 +53,8 @@ export interface AVGridOptions<R = any> {
      * A stable identity for a row, used by selection, focus and editing so they survive
      * sorting and filtering.
      *
-     * Inferred when omitted: an `id` or `key` property if the rows have one, otherwise an
-     * identity assigned per row object on first sight. The inferred form is stable across
+     * Inferred when omitted: the first of `id`, `key`, `_id`, `uuid` and `rowKey` that the rows
+     * have, otherwise an identity assigned per row object on first sight. The inferred form is stable across
      * sorting and filtering but not across a `setRows()` that rebuilds the row objects.
      *
      * Keys must be unique. Rows that repeat an inferred `id` are told apart by object, with a
@@ -543,7 +543,7 @@ export interface AVGridOptions<R = any> {
      */
     highlightString?: string | undefined;
     /**
-     * Applied column filters. The filter UI arrives in task 16; these already filter rows.
+     * Applied column filters.
      *
      * ```js
      * filters: [{ columnKey: "status", value: ["open", "pending"] }]
@@ -644,6 +644,7 @@ export interface AVGridOptions<R = any> {
      * never called while this is on.
      */
     externalSort?: boolean | undefined;
+    /** A header click does not sort. `sort` and `setSort()` still do. */
     disableSorting?: boolean | undefined;
     /** Take the funnel off every header. A column opts out on its own with `filterType: null`. */
     disableFiltering?: boolean | undefined;
@@ -730,6 +731,7 @@ export interface AVGridOptions<R = any> {
      * ```
      */
     onColumnResizeEnd?: ((columnKey: string, width: number) => void) | undefined;
+    /** The user has dragged a column to the place of another one. */
     onColumnsReorder?: ((sourceKey: string, targetKey: string) => void) | undefined;
     /**
      * Fires after any change to the column set, whatever caused it. Setting columns equal to the
@@ -741,7 +743,7 @@ export interface AVGridOptions<R = any> {
     onColumnsChange?: ((columns: Column<R>[], source: ChangeSource) => void) | undefined;
     /** Initial viewport offset, applied after the first measured paint. Read at `create()` alone. */
     initialScroll?: { top: number; left: number } | undefined;
-    /** Called after scroll events that the visible grid acts on. */
+    /** Called after every scroll of a grid that is displayed. */
     onScrollChange?: ((scroll: { scrollTop: number; scrollLeft: number }) => void) | undefined;
     /**
      * Fires when the set of displayed rows changes — a sort, a filter, or `setRows()`, also while an
@@ -878,7 +880,7 @@ type FunctionOptionKeys = {
  * React consumer write `onEdit={(e) => …}` inline, re-created on every render, with neither
  * `setOptions` churn nor a stale closure.
  *
- * **Deliberately not here** — four function options whose mere *presence* changes behaviour, so a
+ * **Deliberately not here** — six function options whose mere *presence* changes behaviour, so a
  * proxy standing in for an absent one would change the grid:
  *
  * | Option | What presence means |
@@ -887,8 +889,9 @@ type FunctionOptionKeys = {
  * | `newRow`, `newColumn` | absent → the grid's own blank-row / blank-column defaults |
  * | `onGetOptions` | absent → a filter popover offers the column's distinct values |
  * | `onGridContextMenu` | absent → the grid draws its own context menu |
+ * | `onTreeToggle` | absent → the tree is static |
  *
- * Pass those four with a stable identity (a module-level function, or `useCallback`), because an
+ * Pass those six with a stable identity (a module-level function, or `useCallback`), because an
  * adapter has no choice but to treat them as ordinary options.
  *
  * The presence of a few of them costs work all the same: see {@link PAINT_PATH_CALLBACK_KEYS}. An

@@ -4,7 +4,9 @@ The full plan for this project: what is being built, why, what is being ported f
 how the public API should be designed. [`../CLAUDE.md`](../CLAUDE.md) is the short entry point;
 this document is the detail behind it.
 
-**Status:** pre-implementation. Nothing is built yet.
+**Status:** written before the port, which is done. What still counts here is
+[who the API is for](#who-this-api-is-for--read-this-before-designing-anything) and the [scope](#scope);
+the rest is history.
 
 ---
 
@@ -315,8 +317,7 @@ A silently blank grid teaches nothing. Validate the options object on `create()`
 malformed input rather than rendering something empty.
 
 **6. Make the DOM inspectable.**
-Agents debug boards through Persephone's MCP tools — `browser_snapshot`, `browser_evaluate`,
-`browser_click`. That is only possible if the rendered DOM is legible and addressable. Put
+Agents debug boards by reading the page and sending it input. That is only possible if the rendered DOM is legible and addressable. Put
 stable `data-*` attributes on the structural elements (`data-type` on the root and on regions,
 `data-row` / `data-col` / `data-column-key` on cells), and keep them stable across versions.
 An agent must be able to write `document.querySelector('[data-type="av-grid-cell"][data-row="5"]')`

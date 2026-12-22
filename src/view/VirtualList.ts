@@ -30,10 +30,10 @@
  * overwrite is kept on an element.
  */
 
-import { RenderGrid, type RenderCellParams, type RowAlign } from "av-render-grid";
+import { applyCellStyle, RenderGrid, type RenderCellParams, type RowAlign } from "av-render-grid";
 import { isImeKey } from "../core/keys";
 import { searchWords } from "../gridUtils";
-import { applyCellStyle, setText } from "./cellDom";
+import { setText } from "./cellDom";
 import { checkedIcon, indeterminateIcon, uncheckedIcon } from "./icons";
 
 export type VirtualListValue = string | number;

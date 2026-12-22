@@ -43,9 +43,9 @@ export class TreeColumnModel<R> {
         return tree !== undefined && String(column.key) === tree.key;
     }
 
-    /** Pixels per level, resolved. */
-    get indentSize(): number {
-        return this.model.options.treeColumn?.indentSize ?? 16;
+    /** Pixels per level. Without one the stylesheet decides: `--avg-tree-indent`, or 16. */
+    get indentSize(): number | undefined {
+        return this.model.options.treeColumn?.indentSize;
     }
 
     private hasSlot(tree: TreeColumnOptions<R>, row: R): boolean {

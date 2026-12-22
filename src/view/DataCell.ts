@@ -20,13 +20,13 @@
  * element — are tracked per element, so switching between them clears up after the last one.
  */
 
-import type { RenderCellParams, RenderedCell } from "av-render-grid";
+import { applyCellStyle, type RenderCellParams, type RenderedCell } from "av-render-grid";
 import type { AVGridModel } from "../model/AVGridModel";
 import type { CellContext, Column, TreeColumnOptions } from "../types";
 import { cellText, gridBoolean } from "../cellValue";
 import { checkedIcon, checkIcon, chevronRightIcon, spinnerIcon, uncheckedIcon } from "./icons";
 import type { TreeGutter } from "../model/TreeColumnModel";
-import { appendClass, applyCellStyle, setText } from "./cellDom";
+import { appendClass, setText } from "./cellDom";
 import { highlightMarkup } from "../highlight";
 
 type ContentMode = "text" | "bool" | "html" | "node" | "editor" | "match" | "tree";
@@ -213,7 +213,7 @@ interface TreeCellState {
     depth: number;
     chevron: TreeGutter["chevron"];
     interactive: boolean;
-    indentSize: number;
+    indentSize: number | undefined;
     host: HTMLElement;
 }
 
@@ -229,7 +229,7 @@ const treeState = new WeakMap<HTMLElement, TreeCellState>();
 function syncTreeGutter<R>(
     el: HTMLElement,
     g: TreeGutter,
-    indentSize: number,
+    indentSize: number | undefined,
     tree: TreeColumnOptions<R> | undefined,
     row: R,
 ): HTMLElement {
@@ -242,6 +242,7 @@ function syncTreeGutter<R>(
         treeState.set(el, state);
     }
 
+    const indentWidth = indentSize === undefined ? "" : `${indentSize}px`;
     // Guides. The first keeps `data-first` for the stylesheet; removal takes the last, so the
     // marker never drifts.
     while (state.depth > g.depth) {
@@ -253,14 +254,14 @@ function syncTreeGutter<R>(
         guide.className = "avg-tree-indent";
         guide.setAttribute("data-part", "tree-indent");
         if (state.depth === 0) guide.setAttribute("data-first", "");
-        guide.style.width = `${indentSize}px`;
+        guide.style.width = indentWidth;
         el.insertBefore(guide, el.children[state.depth] ?? null);
         state.depth++;
     }
     if (state.indentSize !== indentSize) {
         state.indentSize = indentSize;
         for (let i = 0; i < state.depth; i++) {
-            (el.children[i] as HTMLElement).style.width = `${indentSize}px`;
+            (el.children[i] as HTMLElement).style.width = indentWidth;
         }
     }
 

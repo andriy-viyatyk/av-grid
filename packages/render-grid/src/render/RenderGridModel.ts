@@ -76,8 +76,11 @@ export interface RenderGridOptions {
     /** A count, or a function returning one — so a changing row count needs no re-set. */
     rowCount: number | (() => number);
     columnCount: number | (() => number);
+    /** Pixels, or a function of the row. Default 24. */
     rowHeight?: ElementLength;
+    /** Pixels, or a function of the column that may also answer with a percentage. */
     columnWidth: ElementLength;
+    /** Returns the element of a cell. It has to place it: see `applyCellStyle`. */
     renderCell: RenderCellFunc;
     /** Supplied by the DOM shell so `renderCell` can reuse a scrolled-out element. */
     recycle?: RecycleFunc;
@@ -87,10 +90,12 @@ export interface RenderGridOptions {
      * `inputChanged()`: the shell binds it once, so its identity never moves.
      */
     setReuseKey?: SetReuseKeyFunc;
+    /** How many of the first or last rows and columns stay in view. Default 0. */
     stickyTop?: number;
     stickyLeft?: number;
     stickyRight?: number;
     stickyBottom?: number;
+    /** Columns and rows drawn ahead in the direction of a scroll. Default 0; 4 rows suit a wheel. */
     overscanColumn?: number;
     overscanRow?: number;
     /**
@@ -104,12 +109,17 @@ export interface RenderGridOptions {
      * has to reserve that space all the same, so the shell answers for it here.
      */
     scrollBarSize?: () => { width: number; height: number };
+    /** No room after the last column, no sideways scrolling while the columns fit. Stretches nothing. */
     fitToWidth?: boolean;
+    /** Room after the last column and the last row, in pixels. Default 20. */
     whiteSpaceX?: number;
     whiteSpaceY?: number;
+    /** The content has another size. */
     onInnerSizeChange?: (size: RenderInnerSize) => void;
     onScrollChange?: (scroll: { scrollTop: number; scrollLeft: number }) => void;
+    /** May change the range about to be drawn, in place. */
     onAdjustRenderRange?: AdjustRenderRangeFunc;
+    /** The root has another size. */
     onResize?: (size: RenderSizeOptional) => void;
 }
 

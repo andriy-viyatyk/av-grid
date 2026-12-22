@@ -10,7 +10,7 @@ trust prompt instead of the page. So scaffold one and copy these files into it, 
 opening this folder directly.
 
 ```
-create_board { name: "av-grid-board", dir: "<somewhere>" }   → { boardRoot }
+boards.createBoard("av-grid-board", "<somewhere>")   → boardRoot
 ```
 
 Then, into `boardRoot`:
@@ -31,8 +31,8 @@ Then, into `boardRoot`:
    The stylesheet does **not** need copying: the grid injects it on first use. Pass
    `injectStyles: false` and copy `dist/av-grid.css` instead if you would rather link it.
 
-3. `open_board { path: boardRoot }`, then `board_refresh { pageId }` after any later edit —
-   boards do not auto-reload.
+3. `boards.openBoard(boardRoot)`, then `pages[id].editor.reload()` after any later edit — boards do
+   not auto-reload. (All of these are `call` paths of Persephone's MCP server.)
 
 ## What to look at
 
@@ -60,9 +60,9 @@ re-read the palette on every fire and must never cache it across a switch.
 ## Driving it as an agent
 
 ```
-list_pages                                    # editor: "board-view" → pageId
-browser_evaluate { pageId, expression: "window.grid.getState()" }
-browser_take_screenshot { pageId }             # a11y snapshots hide layout bugs
+pages                                          # the one with editor: "board-view"
+pages[id].editor.evaluate("window.grid.getState()")
+pages[id].editor.screenshot()                  # a snapshot hides layout bugs
 ```
 
 `ui.log` in the board folder is the black box: CSP violations, uncaught errors and every

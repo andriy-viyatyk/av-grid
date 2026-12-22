@@ -1,28 +1,28 @@
 # av-render-grid API reference
 
-The virtualization engine under [av-grid](../../../README.md): a framework-agnostic `RenderGrid`
+The virtualization engine under [av-grid](https://github.com/andriy-viyatyk/av-grid): a framework-agnostic `RenderGrid`
 that lays out a two-axis grid of absolutely positioned cells and draws only the ones in view, so a
 list or a grid of 100,000 rows costs what its viewport costs. No dependencies, no stylesheet.
 
 Use it on its own for anything that scrolls a lot of uniform things — a virtualized list, a
 combobox's dropdown, a log view, a tile view. For a *data grid* (columns, sorting, filtering,
-selection, editing) use `av-grid`, which is built on this package and re-exports all of it.
+selection, editing) use `av-grid`, which is built on this package.
 
-This page is the complete public surface of the package. The 100k-row benchmark harness in the
-repository (`test-boards/RenderGridTest/`) drives exactly this package, with no grid on top.
+This page is the complete public surface of the package.
 
 **Contents**
 
 - [Install](#install)
-- [`RenderGrid`](#rendergrid)
-- [Reuse keys](#reuse-keys--when-the-rows-are-not-all-alike)
-- [Keeping a cell's state](#keeping-a-cells-state--keepcellsattached)
+- [`RenderGrid`](#rendergrid): the constructor, [how a cell is drawn](#how-a-cell-is-drawn),
+  [options](#options), [members](#members), [what to repaint](#what-to-repaint--rerenderinfo)
+- [Rows of different heights](#rows-of-different-heights--rowheight-as-a-function): `rowHeight` as a function
+- [Reuse keys](#reuse-keys--when-the-rows-are-not-all-alike): rows that are not all alike
+- [Keeping a cell's state](#keeping-a-cells-state--keepcellsattached): `keepCellsAttached`
+- [Scrolling after a paint](#scrolling-after-a-paint--scrolltorowafterpaint): when the rows have just changed
 - [Surviving a host that moves the grid](#surviving-a-host-that-moves-the-grid)
-- [Scrolling after a paint](#scrolling-after-a-paint--scrolltorowafterpaint)
-- [Changing the shell's layout after construction](#changing-the-shells-layout-after-construction)
-- [Row heights measured from the DOM — `MeasuredRowGrid`](#row-heights-measured-from-the-dom--measuredrowgrid)
-- [`RerenderInfo.fromRow`](#rerenderinfofromrow--geometry-not-content)
-- [Cell lifecycle](#cell-lifecycle--oncellattached--oncellreleased)
+- [`MeasuredRowGrid`](#row-heights-measured-from-the-dom--measuredrowgrid): heights measured from the
+  content, and [`followTail`](#following-the-end--followtail)
+- [Cell lifecycle](#cell-lifecycle--oncellattached--oncellreleased): for a layer over the engine
 - [Everything else exported](#everything-else-exported)
 
 ---
@@ -57,16 +57,17 @@ both gets one copy of the engine, shared. `version` is exported.
 ## `RenderGrid`
 
 ```js
-import { RenderGrid } from "av-render-grid";
+import { RenderGrid, applyCellStyle } from "av-render-grid";
 
-const engine = new RenderGrid(host, {
+const engine = new RenderGrid(document.getElementById("host"), {
     rowCount: () => 100_000,
     columnCount: () => 20,
     rowHeight: 24,
-    columnWidth: 120,             // required: a number, or (index) => number | "N%"
+    columnWidth: 120,
     height: "100%",
     renderCell: (p) => {
         const el = p.previous ?? p.recycle?.() ?? document.createElement("div");
+        applyCellStyle(el, p.style);
         el.className = "my-cell";
         el.textContent = `${p.row}:${p.col}`;
         return el;
@@ -74,22 +75,149 @@ const engine = new RenderGrid(host, {
 });
 ```
 
-`engine.stats` (on an av-grid instance, `grid.render.stats`) reports `paints`, `cellsAppended`, `cellsRemoved`, `lastPaintMs`,
-`totalPaintMs` and the pool's hit/miss counts — which is how any change to the render path is
-judged.
+**The root needs a definite height**, from which the engine tells what is in view: `height: "100%"` in a
+host that has one, or a number of pixels. A height that follows from the content renders nothing; for a
+list that grows up to a limit there is `growToHeight`.
 
-**A cell renderer must resolve its element in this order:**
+### How a cell is drawn
+
+`renderCell` is called for every cell that comes into view or was marked, and returns its element.
+
+| `p` | |
+|---|---|
+| `row`, `col` | The coordinate. Sticky rows and columns are counted like the others. |
+| `style` | `{ left, top, width, height }` in pixels: where the cell belongs. |
+| `previous` | The element that is at this coordinate already, when the cell is drawn again. |
+| `recycle(key?)` | An element that has left the view, or `undefined`. |
+| `setReuseKey(el, key?)` | See [Reuse keys](#reuse-keys--when-the-rows-are-not-all-alike). |
+
+Two rules, and both are in the example:
+
+**1. Take the element in this order.**
 
 ```js
 const el = p.previous ?? p.recycle?.() ?? document.createElement("div");
 ```
 
-`p.previous` is the element already at this coordinate, present when the cell went dirty rather
-than scrolled in — updating it in place means the paint does no DOM insertion or removal, and
-anything living on the element survives. `p.recycle()` is an element evicted on an earlier frame;
-it comes back **dirty**, exactly as its last occupant left it, so overwrite every property you
-set. Dropping `previous` costs ~12× on full repaints; dropping `recycle` allocates on every scroll
-frame.
+With `previous` nothing is inserted or removed, and what lives on the element survives: the focus, an
+input, a transition. `recycle()` gives an element **as its last user left it**, so write every property
+you use. Without `previous` a full repaint costs about 12× as much; without `recycle` every scrolled
+frame makes new elements.
+
+**2. Put the cell in its place: `applyCellStyle(el, p.style)`.** The engine computes the geometry and does
+not write it, because the element is yours. The function writes `left`, `top`, `width` and `height`
+where they changed, and `position: absolute` on an element it has not placed before. `display` and
+`box-sizing` are yours: give a cell with padding or a border `box-sizing: border-box`.
+
+Put listeners on an ancestor and find the cell from the event. An element shows another row a moment
+later, and a listener bound to it goes along.
+
+### Options
+
+| Option | Type | Default | |
+|---|---|---|---|
+| `rowCount`, `columnCount` | `number \| () => number` | required | A function is read on every recompute, so a changed count needs no `setOptions`, only an `update({})`. |
+| `renderCell` | `(p) => HTMLElement \| undefined` | required | [Above](#how-a-cell-is-drawn). `undefined` leaves the slot empty. |
+| `columnWidth` | `number \| (col) => number \| "N%"` | required | A percentage is of the width that the fixed columns leave, and never less than 20 px (`minColumnWidth`). |
+| `rowHeight` | `number \| (row) => number` | `24` | See [Rows of different heights](#rows-of-different-heights--rowheight-as-a-function). |
+| `stickyTop`, `stickyBottom` | `number` | `0` | How many of the first and last rows stay in view while the others scroll. |
+| `stickyLeft`, `stickyRight` | `number` | `0` | The same for columns. A sticky column needs a width in pixels. |
+| `overscanRow`, `overscanColumn` | `number` | `0` | Rows and columns drawn ahead, in the direction of the scroll. A browser scrolls first and tells the page afterwards, so with `0` a fast wheel shows a blank edge. 4 rows cover it. |
+| `whiteSpaceY`, `whiteSpaceX` | `number` | `20` | Room after the last row and column. `whiteSpaceY` is `0` by default with `stickyBottom`; `whiteSpaceX` is not used with `stickyRight`, `fitToWidth` or a percentage column. |
+| `height` | `string` | — | CSS height of the root. |
+| `growToHeight`, `growToWidth` | `string` | — | A cap instead: the root is as large as its content, up to this. |
+| `fitToWidth` | `boolean` | `false` | No room after the last column, and no sideways scrolling while the columns fit. Fixed widths are not stretched. |
+| `className`, `name` | `string` | — | A class of the root, and its `data-name`. |
+| `watchHost` | `boolean` | `true` | See [Surviving a host that moves the grid](#surviving-a-host-that-moves-the-grid). |
+| `keepCellsAttached` | `boolean` | `false` | See [Keeping a cell's state](#keeping-a-cells-state--keepcellsattached). |
+| `onScrollChange` | `({ scrollTop, scrollLeft }) => void` | — | After every scroll of a grid that is displayed. |
+| `onResize` | `({ width, height }) => void` | — | The root has another size. |
+| `onInnerSizeChange` | `(size: RenderInnerSize) => void` | — | The content has another size: `width`, `height`, and the sizes of the sticky bands. |
+| `onAdjustRenderRange` | `(range: RenderRect) => void` | — | May change the range of rows and columns about to be drawn, in place. |
+| `onCellAttached`, `onCellReleased` | `(el) => void` | — | See [Cell lifecycle](#cell-lifecycle--oncellattached--oncellreleased). |
+
+`recycle`, `setReuseKey` and `scrollBarSize` are in the type for a host that drives `RenderGridModel`
+without the shell. `RenderGrid` sets them itself.
+
+All of them can be changed with `setOptions`, except `watchHost`, which belongs to the constructor. After
+`whiteSpaceX`, `whiteSpaceY` or `onAdjustRenderRange` call `model.update({})`.
+
+```js
+// A popup that resizes with its list.
+engine.setOptions({ height: undefined, growToHeight: `${Math.min(rows.length * 24, 300)}px` });
+```
+
+### Members
+
+| `engine` | |
+|---|---|
+| `setOptions(partial)` | Change options. |
+| `model` | The `RenderGridModel`: repainting and scrolling, below. |
+| `root`, `container`, `area` | The outer element, the scrolling one, and the sized one the cells are in. |
+| `addOverlay(el, region?)` | Put an element of your own among the cells, which the engine never recycles: in the scrolling `"content"` (default) or in the `"header"` band. Position it yourself. |
+| `revalidate()` | Check the scroll position after the grid was moved in the page. |
+| `stats`, `resetStats()` | `paints`, `syncPaints`, `cellsAppended`, `cellsRemoved`, `lastPaintMs`, `totalPaintMs`, and the hits and misses of the pool: how a change to a renderer is judged. |
+| `pool` | The `CellPool`. |
+| `destroy()` | Remove the root, the listeners and the observers. |
+
+| `engine.model` | |
+|---|---|
+| `update(what?)` | Draw again. See [below](#what-to-repaint--rerenderinfo). |
+| `scrollToRow(row, align?)` | `align` is `"nearest"` (default), `"top"`, `"center"` or `"bottom"`. |
+| `scrollToRowAfterPaint(row, align?)` | The same when the rows [have just changed](#scrolling-after-a-paint--scrolltorowafterpaint). |
+| `scrollToOffsetAfterPaint(top, left)` | A raw offset, once the content has its size. |
+| `scrollTo(row, col)`, `scrollToCol(col)` | Bring a cell or a column into view. |
+| `scrollBy({ x?, y? })` | By pixels, not past the end. |
+| `offset`, `size`, `visibleRowCount` | Where the view is, the size of the root, and how many rows are in view. |
+| `renderInfo.current` | The geometry of the last recompute: `visible` and `rendered` ranges, `innerSize`, row and column starts and lengths. |
+| `checkSize()` | Measure the root now. A `ResizeObserver` does it otherwise. |
+
+The scrolling methods other than the two `AfterPaint` ones return a promise, and work before the grid is laid
+out.
+
+### What to repaint — `RerenderInfo`
+
+```js
+engine.model.update({ rows: [3], cells: [{ row: 7, col: 2 }] });
+```
+
+| Field | |
+|---|---|
+| `all` | Every cell in view. |
+| `rows`, `columns`, `cells` | What these show has changed. |
+| `fromRow` | Every row from here down has **moved**: a row got another height, or rows were added. Not what they show, where they are. |
+| `force` | Now, instead of at the end of the current task. |
+
+Calls in one task are merged. Only what is in view is drawn, so marking 100,000 rows costs a viewport.
+With nothing marked, `update({})` finds a changed `rowCount` or height. `update()` without an object does
+nothing.
+
+### Rows of different heights — `rowHeight` as a function
+
+```js
+rowHeight: (row) => (entries[row].detailsOpen ? 120 : 24),
+```
+
+**The function may answer differently at any time.** The engine asks it for every row on every
+recompute, so it finds a height that changed even when nobody told it. To have the change drawn at
+once instead of on the next scroll, call `update({ fromRow: row })`. What is kept from one frame to
+the next is the arithmetic, not the answers: with 100,000 rows a scroll frame spends well under a
+millisecond on asking.
+
+**A function that knows when its answers change can say so**, and is then not asked at all:
+
+```js
+const heights = new Array(100_000).fill(24);
+const rowHeight = Object.assign((row) => heights[row], { version: 0 });
+
+heights[7] = 60;
+rowHeight.version++;                       // without this line, row 7 stays 24 px
+grid.model.update({ fromRow: 7 });
+```
+
+`version` is a promise: the same function with the same `version` gives the same height for every
+index. Rows added at the end need no new version, the engine asks for those. Leave it out when a
+change could be missed. It is read for `rowHeight` only, not for `columnWidth`.
 
 ### Reuse keys — when the rows are not all alike
 
@@ -123,45 +251,25 @@ renderCell: (p) => {
 | `p.recycle(reuseKey?)` | With a key, only cells released under that same key are eligible; a request that finds none returns `undefined` — a miss, and a `createElement`, rather than a cell of the wrong shape. With no key, any pooled element will do, exactly as before. |
 | `p.setReuseKey(el, reuseKey?)` | Declares what the cell ended up being built for, so the pool can hand it back to a compatible row. Called with no key, the cell returns to the untagged pool. |
 
-**The key is yours and the library never inspects it.** A string is the usual choice. Keys compare
-by `Map` semantics — identity for objects and symbols, value for strings and numbers.
-
-`p.previous` is **not** filtered by key: it is the element already at that coordinate, and whether
-it is still the right shape is a question only the renderer can answer — hence the guard in the
-snippet. Checking it is what makes a row that changed kind in place rebuild.
-
-A renderer that passes no key gets the pool it always had, down to the hit/miss counts in
-`grid.render.stats.pool`. Nothing about a homogeneous grid changes.
+**The key is yours.** A string is the usual choice; keys compare as in a `Map`. `p.previous` is **not**
+filtered by key, because only the renderer can say whether the element still has the right shape: hence
+the check in the example. Renderers that pass no key share one pool.
 
 ### Keeping a cell's state — `keepCellsAttached`
 
-Ordinary scrolling removes a cell from the DOM the moment it leaves the render window. For a data
-grid that is exactly right: the cells are inert, and detaching is the cheapest way to evict one.
-
-It is wrong for a cell that **owns** something. Removing a subtree destroys what is inside it, and
-the browser does not put it back on re-insertion. Measured on a cell holding a nested scroller and
-an `<iframe>`, scrolled out of the window and back:
-
-| | detached (default) | `keepCellsAttached: true` |
-|---|---|---|
-| nested scroller position | `300` → **`0`** | `300` → **`300`** |
-| iframe `load` events | 1 → **2** (document torn down and reloaded) | 1 → **1** |
-| `contentWindow` while evicted | **`null`** | live |
+A cell that leaves the view is removed from the page, and that destroys what is inside: an `<iframe>` loads
+again when it comes back, a nested scroller is at its start, a video stops. With `keepCellsAttached` such a
+cell is hidden and stays where it is.
 
 ```js
 new RenderGrid(host, {
-    rowCount, columnCount, renderCell,
+    rowCount, columnCount, columnWidth, renderCell, height: "100%",
     keepCellsAttached: true,     // evicted cells are hidden, not detached
 });
 ```
 
-An evicted cell is given `display: none`, has its `data-row` / `data-col` removed and gains
-`data-avg-pooled`, and is left where it is. It contributes no layout and paints nothing, so it
-costs what a detached cell costs everywhere except the node count — and it keeps its frames, its
-media and its nested scroll offsets. Admission restores the display and clears the marker.
-
-Cells are still detached **when the pool overflows**, which is what bounds how many hidden elements
-can accumulate: the cap is the pool's `maxSize`.
+A hidden cell has `data-avg-pooled` and no `data-row` / `data-col`. Cells are still removed when the pool is
+full (2,000 elements), so their number is bounded.
 
 **This keeps the element alive; it does not route it back to the same row.** An unkeyed pool hands
 out whichever element it has, so pair it with a [reuse key](#reuse-keys--when-the-rows-are-not-all-alike)
@@ -171,144 +279,36 @@ per row when the state belongs to a particular row:
 renderCell: (p) => {
     const el = p.previous ?? p.recycle?.(p.row) ?? document.createElement("div");
     p.setReuseKey?.(el, p.row);
-    ...
+    // …
 }
 ```
 
-Off by default, because it trades DOM nodes for state and a grid whose cells own nothing gains
-nothing. On the stateful cells above it is also **faster** — 0.59 ms a paint against 1.65 ms, and a
-quarter of the childList mutations — because the expensive part was rebuilding the iframe.
-
-### Surviving a host that moves the grid
-
-Chromium resets **every scroller inside a detached subtree**, keeps it reset when the subtree is
-re-inserted, and fires **no scroll event** either way. So a host framework that re-renders the slot
-the grid lives in leaves it painting rows at an offset the container no longer has — measured, a
-grid at `scrollTop: 20000` came back at `0` with the model still at `20000` and **the entire
-viewport unpainted**, and it did not self-heal until someone scrolled.
-
-The grid handles this itself. There is nothing to call and nothing to configure:
-
-```js
-const grid = new RenderGrid(host, { rowCount, columnCount, columnWidth, renderCell });
-// host re-renders its slot, detaching and re-appending the grid — the position comes back
-```
-
-It works two ways, because one detector cannot see both cases. A detach that spans a frame is
-caught by the size the grid measures. A host that removes and re-inserts the subtree **within a
-single task** — what a framework does when it moves a node during a commit — produces no size
-change at all that any observer can sample, so the grid also watches the child lists of its own
-ancestors. Those are nodes it never touches, so on a page that leaves the grid alone this observes
-nothing and costs nothing.
-
-| Option / method | |
-|---|---|
-| `watchHost` | Default `true`. Set `false` to turn the automatic watching off. |
-| `grid.revalidate()` | Check now and repair. On `RenderGrid` and on `AVGrid`. |
-
-**A disagreement between the container and the model is never acted on by itself.** A scroll event
-is delivered a frame *after* the scroll it reports, so during any user scroll the container is
-routinely ahead of the model — writing the model back there would undo the scroll, and because the
-write fires a scroll event of its own the two take turns, which reads as a list that scrolls half
-the time. What separates the two cases is not the disagreement but what follows it: a scroll the
-browser performed is always followed by an event, and a position it discarded is followed by none.
-So a disagreement is carried across two frames and any scroll event arriving in that window vetoes
-it. Verified: scrolling to the top while the host churns an ancestor every frame lands at the top
-and stays there.
+Off by default: cells that own nothing gain nothing by it.
 
 ### Scrolling after a paint — `scrollToRowAfterPaint`
-
-The engine's two scroll entry points, and the distinction is load bearing.
 
 ```js
 grid.model.scrollToRow(row, "center");             // the rows have not changed
 grid.model.scrollToRowAfterPaint(row, "center");   // the rows have just changed
 ```
 
-`scrollTop` is clamped to the scrollable extent, and the extent is the sizer's height, which the
-**paint** writes. Scrolling before that frame clamps against the old extent: the list renders
-correctly and is simply scrolled to the wrong place, with nothing re-issuing the request. Measured
-on a grid grown from 20 rows to 3,000 in one turn and asked for row 2,000 (`scrollTop: 48000`), it
-landed at **100** — the whole of the old extent — and at 48,000 through `scrollToRowAfterPaint`.
-`setTimeout(0)` and a single `requestAnimationFrame` both measured **100** as well; the first lands
-after the microtask that recomputes the geometry but before the frame that applies it, and the
-second is registered before the paint's own frame.
+A browser limits `scrollTop` to the height of the content, and the paint writes that height. A scroll in the
+same turn as a change of the rows is therefore cut off at the *old* height, and the list ends up at the
+wrong place without an error. `setTimeout(0)` and one `requestAnimationFrame` run too early as well.
 
-| | |
-|---|---|
-| `model.scrollToRowAfterPaint(row, align?)` | Queue a scroll for the end of the next paint. Requests a paint itself, so it is correct on its own. |
-| `model.flushPendingScroll()` | Drain the register. The shell calls this at the end of every paint; a host driving `RenderGridModel` without `RenderGrid` must call it itself. |
-| `model.measured` | Whether the grid has a layout box the write could land in. |
+`scrollToRowAfterPaint` scrolls at the end of the next paint, and asks for one itself. One request is kept
+and the newest wins. `scrollToRow` waits in the same way while the grid has no size, in a popover that opens
+later for example.
 
-**One slot, last-wins.** The register holds a single request and is overwritten rather than
-appended to, so a burst issued while the extent is unknown collapses to the newest and a stale row
-is discarded by construction.
+A host that drives `RenderGridModel` without `RenderGrid` calls `model.flushPendingScroll()` after each of
+its paints; `model.measured` says whether there is a box to scroll.
 
-**`scrollToRow` shares it.** A request issued while the grid has no usable size — a list built
-inside a popover that lays out later — is queued in the same slot instead of writing a `scrollTop`
-the browser will clamp to nothing, and is drained by the same flush. Measured: a request for row
-1,500 issued while the host was `display: none` landed at **0** before, and at **36000** after,
-once the popover opened.
+### Surviving a host that moves the grid
 
-**A queued scroll outranks the scroll reconciliation above.** Both write `scrollTop`, and they mean
-different things: the reconciliation repairs a position the browser *discarded*, while the register
-holds one the host explicitly asked for, and asked for later. Within a paint the flush runs last;
-across frames the reconciliation stands down while the register is loaded. Restoring first would
-write the stale offset, fire a scroll event of its own, and be overwritten a frame later — a
-visible jump to the old place and back. Verified together: a host that reparents the grid in the
-same turn as an after-paint scroll lands on the requested row (28,800), not on the old offset
-(20,000).
-
-### Changing the shell's layout after construction
-
-`height`, `growToHeight`, `growToWidth` and `fitToWidth` are **live**. Pass any of them to
-`setOptions` and the shell follows:
-
-```js
-// An autocomplete popup that resizes as its filtered list grows.
-grid.setOptions({ height: undefined, growToHeight: `${Math.min(rows.length * 24, 300)}px` });
-```
-
-There is nothing else to touch — the grid's own elements are private, and a host should never need
-to reach into them to resize it. The change reaches the geometry too, not only the styles: measured,
-a grid capped at 100px showing 5 rows re-capped to 360px shows **16**.
-
-`fitToWidth` leaves out the slack after the last column, and the sideways scrolling as long as the columns
-fit. It does not stretch fixed widths: a column with a percentage takes the space they leave, never less
-than 20 px, with or without this option.
-
-Before this these four were read once, at construction. A `setOptions({ growToHeight: "150px" })`
-left the root at its original 400px with `max-height: unset`.
-
-A `setOptions` that touches none of them costs nothing: every write goes through the same
-skip-if-unchanged path the constructor uses, and no paint is forced.
-
-### Rows of different heights — `rowHeight` as a function
-
-```js
-rowHeight: (row) => (entries[row].detailsOpen ? 120 : 24),
-```
-
-**The function may answer differently at any time.** The engine asks it for every row on every
-recompute, so it finds a height that changed even when nobody told it. To have the change drawn at
-once instead of on the next scroll, call `update({ fromRow: row })`. What is kept from one frame to
-the next is the arithmetic, not the answers: with 100,000 rows a scroll frame spends well under a
-millisecond on asking.
-
-**A function that knows when its answers change can say so**, and is then not asked at all:
-
-```js
-const heights = new Array(100_000).fill(24);
-const rowHeight = Object.assign((row) => heights[row], { version: 0 });
-
-heights[7] = 60;
-rowHeight.version++;                       // without this line, row 7 stays 24 px
-grid.model.update({ fromRow: 7 });
-```
-
-`version` is a promise: the same function with the same `version` gives the same height for every
-index. Rows added at the end need no new version, the engine asks for those. Leave it out when a
-change could be missed. It is read for `rowHeight` only, not for `columnWidth`.
+A browser resets every scroller inside an element that is taken out of the page and put back, and fires no
+scroll event. A framework does that when it moves a node. The grid finds out by itself and restores its
+position; `watchHost: false` turns the watching off, and `revalidate()` checks on request. A scroll of
+the user is never undone by it.
 
 ### Row heights measured from the DOM — `MeasuredRowGrid`
 
@@ -318,7 +318,7 @@ unpredictable length, a chat bubble, a log entry with a stack trace in it, a com
 image in it. `MeasuredRowGrid` is an opt-in companion for that case.
 
 ```js
-import { MeasuredRowGrid } from "av-render-grid";
+import { MeasuredRowGrid, applyCellStyle } from "av-render-grid";
 
 const grid = new MeasuredRowGrid(host, {
     rowCount: () => entries.length,
@@ -328,10 +328,10 @@ const grid = new MeasuredRowGrid(host, {
     height: "100%",                       // as for RenderGrid: the root needs a definite height
     minRowHeight: 18,
     maxRowHeight: 800,
-    getInitialRowHeight: (row) => cache.get(entries[row].id),
+    getInitialRowHeight: (row) => knownHeights.get(entries[row].id),   // optional
     renderCell: (p) => {
         const cell = p.previous ?? p.recycle?.() ?? document.createElement("div");
-        applyCellStyle(cell, p.style);    // exactly as for any RenderGrid renderer
+        applyCellStyle(cell, p.style);
 
         let body = cell.firstElementChild;
         if (!body) cell.append((body = document.createElement("div")));
@@ -349,15 +349,11 @@ grid.destroy();
 A list that is to stay at its end, a log for example, sets [`followTail`](#following-the-end--followtail)
 instead of that call.
 
-**Nominate a child, not the cell.** The engine writes the cell's `height` from what it currently
-believes the row to be, so measuring the cell reports that belief straight back and the row never
+**Nominate a child, not the cell.** `applyCellStyle` gives the cell the height the engine currently
+believes the row to have, so measuring the cell reports that belief straight back and the row never
 grows. A child is laid out by its own content, which is the height the row actually needs. A
 renderer that nominates nothing falls back to measuring the cell — right for a cell the renderer
 left unsized, and a harmless no-op for one it sized.
-
-It is a **companion, not a mode**: it owns a `RenderGrid` rather than changing one. A host that
-never constructs it runs the same code it ran before this existed, and the 100,000-row fixed-height
-benchmark measures the same path it always did.
 
 | Option | Meaning |
 |---|---|
@@ -368,8 +364,7 @@ benchmark measures the same path it always did.
 | `rowHeight` | The last-resort estimate, when there is no hint and nothing has been measured. Only a **number** is read here. |
 | `followTail` | Keep the end of the list in view while it grows. Default `false`. [Below](#following-the-end--followtail). |
 
-Everything else is `RenderGrid`'s option surface unchanged, `keepCellsAttached` and `watchHost`
-included. The members forwarded from the shell are `model`, `root`, `scrollElement`, `stats`,
+The other options are those of `RenderGrid`. The members forwarded from the shell are `model`, `root`, `scrollElement`, `stats`,
 `addOverlay()`, `revalidate()`, `setOptions()` and `destroy()`; `grid.grid` is the `RenderGrid`
 itself and `grid.heights` is the policy, whose `heightOf(row)` is how a host caches a measurement
 to feed back through `getInitialRowHeight` next time.
@@ -411,45 +406,11 @@ and a user who has scrolled away may find that the content has become shorter th
 
 A last row that is still being measured (50 ms) is cut off at its estimated height.
 
-**How it behaves.** One `ResizeObserver` watches every nominated element. A cell is measured
-synchronously when it is rendered, again when it is admitted, and once more in the following
-animation frame — the last of those is the only one that can see the layout the admission caused.
-Measurements are coalesced **per row on a 50 ms debounce** before the geometry is told, because a
-cell settles over several frames as fonts load and images decode. A zero is ignored: a hidden,
-detached or not-yet-laid-out element reports zero, and none of those mean the row is zero tall.
-
-**Updating options does not repaint the grid.** `setOptions` mutates the height policy and keeps
-the same `rowHeight` and `renderCell` functions — `RenderGridModel` compares those by identity, so
-replacing them would make every option change a full geometry invalidation. That includes replacing
-your own `renderCell`: it is stored and reached through the stable wrapper.
-
-Measured, on 5,000 rows of wrapped text of random length through a 400 px viewport, against the
-same rows and the same renderer at a fixed 48 px: **0.685 ms a paint against 0.119 ms (5.8×)**,
-both at 60 fps. That is the price of the feature, and it is paid only while heights are being
-discovered — a settled grid is completely idle (**0 paints and 0 pool activity over a second**),
-and a full repaint of every visible cell does **0 DOM insertions or removals**, exactly as the
-fixed path does.
-
-### `RerenderInfo.fromRow` — geometry, not content
-
-```js
-model.update({ fromRow: row });
-```
-
-"Every row from here down has moved." Different in kind from `rows`, which says "these rows'
-*content* changed". A row that grows or shrinks does not change what any row below it renders — it
-changes where each one **starts**, and it changes the total scrollable height.
-
-`{ rows: [row] }` is not a substitute: it repaints one row and leaves the rest of the list drawn at
-its old offsets, overlapping or gapped. `{ all: true }` is not either: it invalidates content that
-did not change.
-
-Bounded like every other entry in a dirty set — marking from row 12 in a 100,000-row list costs a
-viewport, not a dataset. Rows above `fromRow` are untouched. Absent, everything behaves exactly as
-it did before the field existed.
-
-Measured on the board: a row grown from 88 px to 296 px moved the **seven** rendered rows below it
-by exactly 208 px each, left the row above it at its offset, and re-rendered none of their content.
+**How it behaves.** A row is measured when it is drawn and whenever its element changes size. The
+measurements of a row are collected for 50 ms before the layout is told, because a cell settles over
+several frames while fonts load and images decode. An element that measures zero is hidden or not laid out
+yet, and is ignored. While heights are being discovered a paint costs about 6× as much as with fixed ones;
+a settled list costs the same.
 
 ### Cell lifecycle — `onCellAttached` / `onCellReleased`
 
@@ -481,15 +442,17 @@ anything torn down there is rebuilt within a frame.
 
 ## Everything else exported
 
+av-grid re-exports all of these except `minColumnWidth`, `getLength` and `getStarts`.
+
 | Export | What it is |
 |---|---|
-| `RenderGrid` | The shell: the host's DOM, scrolling, the paint loop. Above. |
+| `RenderGrid`, `MeasuredRowGrid`, `applyCellStyle` | Above. |
 | `RenderGridModel` | The model a `RenderGrid` drives (`grid.model`): options, the render window, `update()`. |
 | `CellPool` | The keyed pool of evicted cell elements behind `recycle()`. |
-| `MeasuredRowGrid`, `MeasuredRowHeights` | Row heights measured from the DOM. Above. |
+| `MeasuredRowHeights` | The heights behind `MeasuredRowGrid` (`grid.heights`), without the DOM. |
 | `calcRenderInfo`, `calcScrollOffset`, `calcScrollOffsetX`, `calcScrollOffsetY`, `renderInfoInitialState`, `whiteSpace`, `prepareRerender` | The pure geometry the model runs on: which cells a viewport needs, the offset that brings a cell into view, what an update invalidates. |
-| `getLength(length, index)`, `getStarts(starts, index)` | One element's size or start offset from a `RenderLength` (a uniform number or a per-element array). Engine-only: av-grid does not re-export them. |
-| `defaultRowHeight`, `defaultColumnWidth` | The defaults the model applies. |
+| `getLength(length, index)`, `getStarts(starts, index)` | One element's size or start offset from a `RenderLength` (a uniform number or a per-element array). |
+| `defaultRowHeight`, `defaultColumnWidth`, `minColumnWidth` | 24, 120 and 20. `defaultColumnWidth` is a constant to use; `columnWidth` itself has no default. |
 | `MEASURED_ROW_DEBOUNCE_MS`, `DEFAULT_MIN_ROW_HEIGHT` | `MeasuredRowHeights`' tuning constants. |
 | `Observable`, `Model`, `AsyncRef` | The framework-free state primitives the model is built on, the same classes av-grid's models use. |
 | `version` | This package's version. |

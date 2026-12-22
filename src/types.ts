@@ -147,9 +147,9 @@ export interface ColumnGroupContext<R = any> {
  * produces, and joining it yourself is a papercut; `undefined`, `null` and `false` entries are
  * dropped, so `[a && "x", b && "y"]` works.
  *
- * ⚠ **A class aimed at a cell has to out-specify `.avg-data-cell`.** The grid's stylesheet is
- * injected during `create()`, so it lands *after* the page's own `<style>`, and `.avg-data-cell`
- * setting `color` is exactly as specific as a bare `.low`. Write `.avg-data-cell.low`.
+ * ⚠ **Write `.avg-data-cell.low`, not `.low`**, in the stylesheet. The library's rule is
+ * `.avg-grid .avg-data-cell`, which a single class loses to. Its sheet comes first in the document,
+ * so two classes win.
  */
 export type ClassValue =
     | string
@@ -218,7 +218,7 @@ export interface TreeColumnOptions<R = any> {
     hasChildren: (row: R) => boolean;
     /** Which way the chevron points. The host owns the state; the grid only reads it. */
     expanded: (row: R) => boolean;
-    /** Pixels per level. Default 16. */
+    /** Pixels per level. Default 16, or the CSS token `--avg-tree-indent`. */
     indentSize?: number;
     /**
      * Whether the chevron slot exists — for the grid (`false`: guides only, labels move left by
@@ -291,7 +291,9 @@ export interface Column<R = any> {
     key: keyof R | string;
     /** Header label. Defaults to `key` when omitted. */
     name?: string;
+    /** Pixels, or a share of the width that the fixed columns leave. Measured from the content when omitted. */
     width?: number | Percent;
+    /** Take the column off the screen. A filter or a sort on it stays applied. */
     hidden?: boolean;
 
     /**
@@ -332,7 +334,10 @@ export interface Column<R = any> {
      * as well. See *Which hook feeds what* in [`docs/api.md`](../docs/api.md) for the whole table.
      */
     formatValue?: (column: Column<R>, row: R) => string;
-    /** Values used by the built-in options filter for a row with multiple values (ANY-match). */
+    /**
+     * The values of a cell that holds several, for the checklist filter: `(row) => row.tags`. The row
+     * passes when any of them is selected.
+     */
     filterValues?: (row: R) => readonly unknown[];
 
     /**
@@ -368,9 +373,12 @@ export interface Column<R = any> {
      * is not affected.
      */
     hideZero?: boolean;
+    /** Default: numbers to the right, booleans in the center, everything else to the left. */
     align?: Alignment;
 
+    /** May the user drag the column wider? Default true. */
     resizable?: boolean;
+    /** Never edited, also in an `editable` grid. Default false. */
     readonly?: boolean;
     /**
      * Marks a non-data **chrome** column (row selection checkbox, row number), pinned to the
@@ -444,7 +452,7 @@ export interface Column<R = any> {
      * strings by `localeCompare`, `Date`s by instant and booleans false-first. Values of different
      * kinds sort by kind: missing ones, numbers, dates, text, booleans. **Read once per row**, not once per comparison — the rows are decorated
      * with their sort values, sorted, and undecorated, so a 100,000-row sort calls this 100,000
-     * times rather than the ~1.7 million a comparator is called.
+     * times rather than the 1.2 million a comparator is called.
      *
      * `rowCompare` wins where both are set.
      */
@@ -686,7 +694,7 @@ export interface FilterBody {
     element: HTMLElement;
     /** The value to filter by, read when Apply is pressed. Nullish removes the filter. */
     getValue: () => any;
-    /** Put the focus somewhere useful when the popover opens. Defaults to the element. */
+    /** Put the focus somewhere useful when the popover opens. Default: the first control in it. */
     focus?: () => void;
     /** Release anything owned beyond `element`, which the grid removes itself. */
     destroy?: () => void;
@@ -745,8 +753,8 @@ export interface FilterDefinition<R = any> {
      */
     match?: (value: any, row: R, column: Column<R>) => boolean;
     /**
-     * Only if the value is not JSON-shaped. `persistFilters` stores it with `JSON.stringify` and
-     * revives ISO date strings on the way back, which covers most values as they stand.
+     * Only if the value is not JSON-shaped. `persistFilters` stores what `JSON.stringify` makes of
+     * it, and what comes back is what `JSON.parse` gives: a `Date` in it is text then.
      */
     serialize?: (value: any) => any;
     deserialize?: (stored: any) => any;

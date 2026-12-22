@@ -15,10 +15,10 @@
  */
 
 import { isChromeColumn, isPinnedLeft, sortAsList } from "../gridUtils";
-import type { RenderCellParams, RenderedCell } from "av-render-grid";
+import { applyCellStyle, type RenderCellParams, type RenderedCell } from "av-render-grid";
 import type { AVGridModel } from "../model/AVGridModel";
 import { filterIcon, sortAscIcon, sortDescIcon } from "./icons";
-import { appendClass, applyCellStyle, setText } from "./cellDom";
+import { appendClass, setText } from "./cellDom";
 
 interface HeaderParts {
     sort: HTMLSpanElement;

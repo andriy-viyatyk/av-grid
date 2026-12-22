@@ -22,11 +22,10 @@
                  font-family: ui-monospace, monospace; font-size: 12px; white-space: pre-wrap; }
 
         /*
-            ⚠ Every rule here out-specifies `.avg-data-cell`.
+            ⚠ Every rule here has `.avg-data-cell` in it.
 
-            The stylesheet is injected during create(), so it lands *after* this <style> block,
-            and `.avg-data-cell` setting `color` is exactly as specific as a bare `.critical`.
-            Write the grid's own class into the selector and yours wins.
+            The library's rule is `.avg-grid .avg-data-cell`, two classes, so a bare `.critical`
+            would lose to it. Two of ours win, because the library puts its stylesheet first.
         */
         .avg-data-cell.p-critical { color: #b3261e; font-weight: 600; }
         .avg-data-cell.p-high     { color: #c26a00; font-weight: 600; }

@@ -40,9 +40,8 @@
                 full-width band there hides it. Lifting the footer by the button's own 24px and
                 reserving 28 + 24 through `whiteSpaceY` gives each a strip of its own.
 
-                Note the selector: the library's rule is `.avg-grid .avg-extra`, and its
-                stylesheet is injected during create(), so it lands *after* this block. A bare
-                `.load-more` ties on specificity and loses on order.
+                Note the selector: the library's rule is `.avg-grid .avg-extra`, two classes, so a
+                bare `.load-more` would lose to it.
             */
             bottom: 24px;
         }
@@ -123,6 +122,25 @@
             if (act) say(`footer: ${act} — the grid never sees this click`);
         });
 
+        // -------------------------------------------------------------------
+        // Your own icons on the built-in menu items, by their id.
+        //
+        // Not by label: the labels count and pluralise the selection ("Delete 3 links"), and are
+        // the part you may want to translate. The icons are in the grid's own menu, and in the
+        // items that a menu of yours is given.
+        // -------------------------------------------------------------------
+        const myIcons = {
+            "avg-copy": "📋",
+            "avg-copy-as": "📄",
+            "avg-paste": "📥",
+            "avg-insert-rows": "➕",
+            "avg-add-rows": "➕",
+            "avg-delete-rows": "🗑",
+            "avg-insert-columns": "⬅",
+            "avg-add-columns": "➡",
+            "avg-delete-columns": "✖",
+        };
+
         const grid = AVGrid.create("#host", {
             rows: links,
             columns: [
@@ -147,28 +165,9 @@
             extraElement: footer,
             whiteSpaceY: 52,
 
+            menuIcons: myIcons,
             onGridContextMenu: showHostMenu,
         });
-
-        // -------------------------------------------------------------------
-        // The built-in menu ids.
-        //
-        // A host menu that draws its icons its own way cannot use `item.icon`, which is markup or
-        // a node here. The labels are no help either — they count and pluralise the selection
-        // ("Delete 3 links") and are the part a host may want to translate. So every item the grid
-        // builds carries a stable id, prefixed `avg-`, and that is what to match on.
-        // -------------------------------------------------------------------
-        const myIcons = {
-            "avg-copy": "📋",
-            "avg-copy-as": "📄",
-            "avg-paste": "📥",
-            "avg-insert-rows": "➕",
-            "avg-add-rows": "➕",
-            "avg-delete-rows": "🗑",
-            "avg-insert-columns": "⬅",
-            "avg-add-columns": "➡",
-            "avg-delete-columns": "✖",
-        };
 
         let hostMenu;
         function showHostMenu(e, items) {
@@ -179,9 +178,8 @@
             hostMenu.style.top = `${e.y}px`;
 
             for (const item of items) {
-                // `avg-` says it is the library's own item; anything else is a host item, which
-                // is the collision the prefix exists to make visible.
-                const icon = myIcons[item.id] ?? "•";
+                // A string of markup, or a node. `avg-` ids are the library's items, any other is yours.
+                const icon = typeof item.icon === "string" ? item.icon : "•";
                 const row = document.createElement("div");
                 row.innerHTML = `<span class="icon">${icon}</span><span></span>`;
                 row.lastElementChild.textContent = item.label;

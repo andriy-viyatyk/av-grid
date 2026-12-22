@@ -18,21 +18,33 @@
     "types": "./dist/index.d.ts",
     "exports": {
         ".": {
-            "types": "./dist/index.d.ts",
-            "import": "./dist/av-grid.module.js",
-            "require": "./dist/av-grid.umd.cjs"
+            "import": {
+                "types": "./dist/index.d.ts",
+                "default": "./dist/av-grid.module.js"
+            },
+            "require": {
+                "types": "./dist/index.d.cts",
+                "default": "./dist/av-grid.umd.cjs"
+            }
         },
         "./react": {
             "types": "./dist/react/index.d.ts",
             "import": "./dist/react.js"
         },
-        "./av-grid.css": "./dist/av-grid.css"
+        "./av-grid.css": "./dist/av-grid.css",
+        "./package.json": "./package.json"
     },
     "workspaces": [
         "packages/render-grid"
     ],
     "files": [
-        "dist"
+        "dist",
+        "docs/api.md",
+        "docs/react-api.md",
+        "CHANGELOG.md"
+    ],
+    "sideEffects": [
+        "*.css"
     ],
     "dependencies": {
         "av-render-grid": "2.15.1"
@@ -60,7 +72,7 @@
     ],
     "scripts": {
         "dev": "vite",
-        "build": "tsc --noEmit && npm run build -w av-render-grid && vite build && vite build -c vite.config.module.ts && vite build -c vite.config.react.ts && tsc -p tsconfig.build.json && tsc -p tests/types/tsconfig.json && node scripts/build-css.mjs",
+        "build": "tsc --noEmit && npm run build -w av-render-grid && vite build && vite build -c vite.config.module.ts && vite build -c vite.config.react.ts && tsc -p tsconfig.build.json && node scripts/node-types.mjs dist && tsc -p tests/types/tsconfig.json && tsc -p tests/types/node16/tsconfig.json && node scripts/build-css.mjs",
         "build:board": "npm run build:board:render && npm run build:board:grid && npm run build:board:custom",
         "build:board:render": "vite build -c packages/render-grid/vite.config.ts --outDir test-boards/RenderGridTest/lib --emptyOutDir false",
         "build:board:grid": "vite build --outDir test-boards/AVGridBoard/lib --emptyOutDir false",

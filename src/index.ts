@@ -12,7 +12,7 @@
  * its own package, `av-render-grid`, re-exported here unchanged; a host that needs only the
  * engine can depend on that package instead.
  *
- * Everything reachable from this file is public API and documented. Everything else is
+ * Everything reachable from this file is public API and is in `docs/api.md`. Everything else is
  * internal and may change without notice.
  */
 
@@ -76,6 +76,7 @@ export { Popover } from "./view/Popover";
 export type { PopoverOptions, PopoverPlacement, PopoverSize } from "./view/Popover";
 export { VirtualList } from "./view/VirtualList";
 export type {
+    VirtualListMove,
     VirtualListItem,
     VirtualListOptions,
     VirtualListValue,
@@ -134,8 +135,8 @@ export {
 //
 // The engine is its own package (packages/render-grid), versioned in lockstep with this one.
 // This list is deliberately explicit — it is av-grid's public surface, and a name the engine
-// adds later is not exported here until it is chosen to be. `getLength` / `getStarts` are
-// engine-only.
+// adds later is not exported here until it is chosen to be. `getLength`, `getStarts` and
+// `minColumnWidth` are engine-only.
 
 export { RenderGrid } from "av-render-grid";
 export type { RenderGridShellOptions, RenderGridStats } from "av-render-grid";
@@ -154,6 +155,7 @@ export {
     renderInfoInitialState,
     whiteSpace,
     prepareRerender,
+    applyCellStyle,
 } from "av-render-grid";
 
 // --- measured row heights (opt-in companion over the engine) ---------------

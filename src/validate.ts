@@ -21,7 +21,13 @@
 import { defaultRowHeight } from "av-render-grid";
 import { detectColumnWidth, widthForValues } from "./column-width";
 import { columnDisplayValue, valueLabel } from "./cellValue";
-import { gatherByGroup, isChromeColumn, isPinnedLeft, isValuelessOption } from "./gridUtils";
+import {
+    gatherByGroup,
+    isChromeColumn,
+    isPinnedLeft,
+    isValuelessOption,
+    sortAsList,
+} from "./gridUtils";
 import { isTextFilterOp, textFilterOpNeedsText, TEXT_FILTER_OPS } from "./textFilterOps";
 import type {
     AnyFilter,
@@ -32,6 +38,7 @@ import type {
     FilterDefinition,
     PersistFiltersOptions,
     SortColumn,
+    SortState,
     TextFilterValue,
     TreeColumnOptions,
 } from "./types";
@@ -707,12 +714,22 @@ function validateFilterDefinition(
     }
 }
 
+/**
+ * Check a sort against the columns.
+ *
+ * `held` is the sort the grid has. As with `validateFilters`, it outlives its column and has to be
+ * accepted back: `setSort(getSort())` changes nothing. So a key that no column has is right as long
+ * as the grid sorts by it, in either direction. Any other key is a mistake, and throws.
+ */
 export function validateSort<R>(
     sort: unknown,
     columns: readonly Column<R>[],
     multiSort?: boolean,
+    held?: SortState | null,
 ): SortColumn | readonly SortColumn[] | undefined {
     if (sort === undefined || sort === null) return undefined;
+
+    const keys = new Set([...columns, ...sortAsList(held ?? undefined)].map((c) => String(c.key)));
 
     if (Array.isArray(sort)) {
         if (!multiSort) {
@@ -721,7 +738,7 @@ export function validateSort<R>(
                     `{ key, direction } object, or set \`multiSort: true\` to sort by several columns.`,
             );
         }
-        const list = sort.map((s, i) => validateOneSort(s, columns, `sort[${i}]`));
+        const list = sort.map((s, i) => validateOneSort(s, columns, keys, `sort[${i}]`));
         const seen = new Set<string>();
         for (const s of list) {
             if (seen.has(s.key)) {
@@ -734,12 +751,13 @@ export function validateSort<R>(
         return list;
     }
 
-    return validateOneSort(sort, columns, "sort");
+    return validateOneSort(sort, columns, keys, "sort");
 }
 
 function validateOneSort<R>(
     sort: unknown,
     columns: readonly Column<R>[],
+    keys: ReadonlySet<string>,
     label: string,
 ): SortColumn {
     if (typeof sort !== "object" || sort === null) {
@@ -752,9 +770,7 @@ function validateOneSort<R>(
     if (typeof key !== "string" || !key.length) {
         fail(`\`${label}.key\` must be a column key, but was ${describe(key)}.`);
     }
-    if (!columns.some((c) => String(c.key) === key)) {
-        failUnknownColumn(key, columns, `\`${label}\``);
-    }
+    if (!keys.has(key)) failUnknownColumn(key, columns, `\`${label}\``);
     if (direction !== "asc" && direction !== "desc") {
         fail(
             `\`${label}.direction\` must be "asc" or "desc", but was ${JSON.stringify(direction)}.`,

@@ -1,34 +1,40 @@
 # av-grid
 
 The data grid from [Persephone](https://github.com/andriy-viyatyk/persephone), extracted into a
-standalone library. It is virtualized and renders straight to the DOM, with **no runtime
+standalone library. It is virtualized and renders straight to the DOM, with **no third-party
 dependencies and no framework**, and it handles **100,000+ rows** while you scroll, select a range
 or edit.
 
-**[▶ Live demo](https://andriy-viyatyk.github.io/av-grid/)** — seventeen examples in the browser,
+**[▶ Live demo](https://andriy-viyatyk.github.io/av-grid/)** — runnable examples in the browser,
 including a [100,000-row benchmark](https://andriy-viyatyk.github.io/av-grid/examples/09-benchmark.html)
 you can run yourself.
 
 **Website:** [andriy-viyatyk.github.io/grid](https://andriy-viyatyk.github.io/grid/) — a demo video and an overview, alongside Persephone and its other projects.
 
+```html
+<div id="host" style="height: 400px"></div>
+```
+
 ```js
 import { AVGrid } from "av-grid";
 
-const grid = AVGrid.create("#host", { rows: data });
+const grid = AVGrid.create("#host", {
+    rows: [
+        { id: 1, name: "Ada Lovelace", score: 98 },
+        { id: 2, name: "Grace Hopper", score: 95 },
+    ],
+});
 ```
 
 That is the whole minimum call. Columns, header labels, widths, data types, alignment and row keys
 are all inferred from the rows.
 
----
+**The host needs a height**: `height: 400px`, a flex child, `position: absolute`. The grid measures
+itself to decide what is on screen.
 
-## Purpose
-
-av-grid is the grid from [Persephone](https://github.com/andriy-viyatyk/persephone), extracted so
-that **Persephone Boards** can use it. Boards are plain-JavaScript pages written by AI agents, so
-the grid had to work without React, and its API had to be usable by an agent that has not read the
-docs. The minimum call infers everything, the vocabulary is `key` / `name` with no aliases, and
-validation fails loudly and says what is wrong.
+The API is made to be used without the docs, by a person or by an AI agent: the minimum call infers
+everything, there is one name for each thing, and a wrong option throws an error that says what is wrong
+and what to write instead.
 
 ## What it measures
 
@@ -46,11 +52,10 @@ two cells, whether the selection covers 101 rows or 99,001.
 | Pasting into 1,000 cells | **1 repaint, 0 DOM mutations** |
 | Changing the theme | **0 repaints** |
 
-Every number here was measured by driving the real grid in a real browser, not estimated and not
-taken from a synthetic benchmark. The harness is in [`test-boards/`](test-boards/), the full
-history — including the measurements that mislead if taken carelessly — is in
-[`tasks/benchmark-results.md`](tasks/benchmark-results.md), and you can run it yourself:
-[`examples/09-benchmark.html`](examples/09-benchmark.html).
+Measured by driving the real grid in a real browser. The history is in
+[`benchmark-results.md`](https://github.com/andriy-viyatyk/av-grid/blob/main/tasks/benchmark-results.md), and
+[the benchmark](https://andriy-viyatyk.github.io/av-grid/examples/09-benchmark.html) runs in your own
+browser.
 
 ## How it stays flat
 
@@ -63,8 +68,6 @@ Three ideas, and only three:
    so the element keeps its identity: focus, an open editor and a running transition all survive.
 3. **Element pooling.** Cells scrolled out of the window are recycled into cells scrolling in, so a
    scroll frame allocates nothing.
-
-None of it is a framework, and none of it needs one.
 
 ## Install
 
@@ -79,26 +82,23 @@ https://cdn.jsdelivr.net/npm/av-grid/dist/av-grid.js
 https://cdn.jsdelivr.net/npm/av-grid/dist/av-grid.css
 ```
 
-Either way you get `dist/av-grid.js` (ESM), `dist/av-grid.umd.cjs` (UMD, global `AVGrid`),
-`dist/index.d.ts` (TypeScript types) and `dist/av-grid.css` — about **50 kB gzipped**, everything
-included, nothing else pulled in.
-
-Without a bundler, point at the files directly:
+Without a bundler, load one file. It has everything in it, about 80 kB gzipped:
 
 ```html
-<!-- ESM -->
-<div id="host" style="height: 400px"></div>
+<!-- ES module -->
 <script type="module">
     import { AVGrid } from "./dist/av-grid.js";
     AVGrid.create("#host", { rows });
 </script>
 
-<!-- UMD, no bundler -->
+<!-- or a plain script: the global is AVGrid, the class AVGrid.AVGrid -->
 <script src="dist/av-grid.umd.cjs"></script>
 <script>
     AVGrid.AVGrid.create("#host", { rows });
 </script>
 ```
+
+TypeScript types are included, for `moduleResolution` `bundler`, `node16` and `nodenext`.
 
 The stylesheet is injected on first use and shared by every grid on the page. Pass
 `injectStyles: false` and link `dist/av-grid.css` yourself if you would rather control it.
@@ -106,23 +106,15 @@ The stylesheet is injected on first use and shared by every grid on the page. Pa
 ### Just the engine — `av-render-grid`
 
 The virtualization engine under the grid is its own package,
-[**`av-render-grid`**](packages/render-grid/), built and released from this repository at the same
-version. Use it for anything that scrolls a lot of things without being a data grid: a
-virtualized list, a dropdown, a log view. It is 47 KB (12 KB gzipped), with no stylesheet.
-
-```bash
-npm install av-render-grid
-```
-
-av-grid depends on it and re-exports all of it, so `import { RenderGrid } from "av-grid"` still
-works, and an app that uses both gets one copy of the engine. The single files
-`dist/av-grid.js` and `dist/av-grid.umd.cjs` include the engine, so nothing changes for anyone
-who downloads one of those.
+[**`av-render-grid`**](https://github.com/andriy-viyatyk/av-grid/tree/main/packages/render-grid), released
+at the same version. Use it for anything that scrolls a lot of things without being a data grid: a
+virtualized list, a dropdown, a log view. It is 12 kB gzipped, with no stylesheet. av-grid re-exports it,
+and an app that uses both gets one copy.
 
 ### React
 
-There is an official wrapper, published as a subpath of this same package. `react` and
-`react-dom` are optional peer dependencies — a vanilla install pulls in neither.
+The wrapper is a subpath of this package. `react` and `react-dom` (18 or later) are optional peer
+dependencies: a page without React installs neither.
 
 ```tsx
 import { AVGrid } from "av-grid/react";
@@ -130,20 +122,13 @@ import { AVGrid } from "av-grid/react";
 <AVGrid rows={rows} columns={columns} editable sort={sort} onSortChange={setSort} style={{ height: 400 }} />
 ```
 
-It is a thin lifecycle adapter: options flow down as props, changes come back through the same
-callbacks, and `ref.current` is the real grid instance. Inline arrow callbacks cost nothing — they
-are proxied, not re-sent — and `sort`, `filters`, `selected` and `searchString` round-trip safely
-if you would rather hold them in React state. Full page: [`docs/react-api.md`](docs/react-api.md).
+Options go down as props, changes come back through the callbacks, and `ref.current` is the grid
+instance. Inline callbacks cost nothing, and `sort`, `filters`, `selected`, `focus` and `columns` can be
+held in React state. See [`docs/react-api.md`](docs/react-api.md).
 
-> **Versions 1.x are a different library** — the 2021 React component this project is the
-> descendant of, preserved on the
-> [`react-1.x`](https://github.com/andriy-viyatyk/av-grid/tree/react-1.x) branch. The rewrite
-> shares no API with it and starts at **2.0.0**.
-
-> **The host needs a height.** The grid measures its own root to decide what is on screen, so that
-> height has to be definite — `height: 400px`, a flex child, `position: absolute`. If a grid
-> renders blank, `grid.getState().viewport.width` is the first thing to read; `0` is the answer to
-> the commonest integration failure.
+> **Versions 1.x are a different library**, the 2021 React component this one descends from, kept on the
+> [`react-1.x`](https://github.com/andriy-viyatyk/av-grid/tree/react-1.x) branch. Nothing in its API is
+> the same.
 
 ## What it does
 
@@ -160,20 +145,21 @@ if you would rather hold them in React state. Full page: [`docs/react-api.md`](d
 - **Server-side data** — `externalFilter` / `externalSort` keep the whole filter and sort UI while
   the host owns the row set: the grid never re-filters or reorders a page the server already did
 - **Cell focus and full keyboard navigation**, Excel-style — with grid ARIA semantics and
-  `aria-sort` (see [what conformance we claim](docs/capabilities.md#accessibility--what-conformance-we-claim))
+  `aria-sort` (see [what conformance we claim](https://github.com/andriy-viyatyk/av-grid/blob/main/docs/capabilities.md#accessibility--what-conformance-we-claim))
 - **Range selection** by drag or by shift, and row selection through a checkbox column
 - **In-cell editing** with validation, a virtualized dropdown for columns with `options`, and
   host-supplied editors
-- **Clipboard** copy / cut / paste, Excel-compatible, plus Copy as headers / JSON / HTML table
+- **One event to save on** — `onDataChange`, after a change and once per action
+- **Clipboard** copy / cut / paste, Excel-compatible, keeping the values between grids, plus Copy as headers / JSON / HTML table
 - **A context menu** you can extend, replace, or turn off
 - **Rows and columns** added and deleted by button, keyboard or API
-- **Column resize and reorder**
+- **Column resize and reorder**, and the layout as JSON to store and apply again
+- **A tree column** over rows you have flattened, with children that load on expand
 - **Themed entirely from CSS custom properties** — no build step, no CSS-in-JS
 
 ### Customization
 
-Seven hooks cover what a host actually wants to change, all of them plain functions on a column or
-on the options:
+Plain functions on a column or on the options, with no registration and no plugin system:
 
 | I want to… | Hook |
 |---|---|
@@ -184,65 +170,62 @@ on the options:
 | copy something other than what is on screen | `Column.copyValue` |
 | sort by something other than the value | `Column.sortValue` |
 
-No registration calls and no plugin system — a hook is an object property, so reuse is a shared
-`const`. Notably, a host `match` in a custom filter is *cheaper* than the built-in test it
-replaces (1.7 ms against 2.1 ms on 100,000 rows), and `copyValue` is 6× cheaper than the fallback
-it overrides.
-
 ## Examples
 
-Seventeen standalone files, one topic each, every one meant to be copied whole. The names below open
-the **[live demo](https://andriy-viyatyk.github.io/av-grid/)**; the source of each is one file in
-[`examples/`](examples/), with no build step of its own.
-
-| | | |
-|---|---|---|
-| [01-minimal](https://andriy-viyatyk.github.io/av-grid/examples/01-minimal.html) | the smallest thing that works | [source](examples/01-minimal.html) |
-| [02-columns](https://andriy-viyatyk.github.io/av-grid/examples/02-columns.html) | widths, types, alignment, inference | [source](examples/02-columns.html) |
-| [03-cell-rendering](https://andriy-viyatyk.github.io/av-grid/examples/03-cell-rendering.html) | `render`, `formatValue`, class hooks | [source](examples/03-cell-rendering.html) |
-| [04-sorting-filtering](https://andriy-viyatyk.github.io/av-grid/examples/04-sorting-filtering.html) | sorting, search, filters, the filter bar | [source](examples/04-sorting-filtering.html) |
-| [05-selection-keyboard](https://andriy-viyatyk.github.io/av-grid/examples/05-selection-keyboard.html) | focus, ranges, row selection, the keyboard map | [source](examples/05-selection-keyboard.html) |
-| [06-editing](https://andriy-viyatyk.github.io/av-grid/examples/06-editing.html) | `editable`, validation, dropdowns | [source](examples/06-editing.html) |
-| [07-clipboard](https://andriy-viyatyk.github.io/av-grid/examples/07-clipboard.html) | copy, cut, paste, Copy as… | [source](examples/07-clipboard.html) |
-| [08-theming](https://andriy-viyatyk.github.io/av-grid/examples/08-theming.html) | the CSS custom-property contract | [source](examples/08-theming.html) |
-| [09-benchmark](https://andriy-viyatyk.github.io/av-grid/examples/09-benchmark.html) | the 100k harness — run it yourself | [source](examples/09-benchmark.html) |
-| [10-customization](https://andriy-viyatyk.github.io/av-grid/examples/10-customization.html) | all seven hooks in one file | [source](examples/10-customization.html) |
-| [11-host-integration](https://andriy-viyatyk.github.io/av-grid/examples/11-host-integration.html) | `rowNoun`, `highlightString`, `extraElement`, menu ids | [source](examples/11-host-integration.html) |
-| [12-react](https://andriy-viyatyk.github.io/av-grid/examples/12-react.html) | the React wrapper, no build step | [source](examples/12-react.html) |
-| [13-report](https://andriy-viyatyk.github.io/av-grid/examples/13-report.html) | pinned columns and a footer band — a report shape | [source](examples/13-report.html) |
-| [14-groups](https://andriy-viyatyk.github.io/av-grid/examples/14-groups.html) | column groups and multi-column sort | [source](examples/14-groups.html) |
-| [15-external-data](https://andriy-viyatyk.github.io/av-grid/examples/15-external-data.html) | host-owned filtering and sorting, and the text filter | [source](examples/15-external-data.html) |
-| [16-dialog](https://andriy-viyatyk.github.io/av-grid/examples/16-dialog.html) | a grid inside a modal `<dialog>` — popovers follow it into the top layer | [source](examples/16-dialog.html) |
-| [17-tree-lazy](https://andriy-viyatyk.github.io/av-grid/examples/17-tree-lazy.html) | a tree whose children load on expand — a spinner in the chevron's slot, the gesture off | [source](examples/17-tree-lazy.html) |
-| [persephone-board](https://andriy-viyatyk.github.io/av-grid/examples/persephone-board/) | the grid inside a Persephone board | [source](examples/persephone-board/) |
-
-## Documentation
+Standalone files, one topic each, meant to be copied whole. The names open the
+**[live demo](https://andriy-viyatyk.github.io/av-grid/)**; the files are in
+[`examples/`](https://github.com/andriy-viyatyk/av-grid/tree/main/examples).
 
 | | |
 |---|---|
-| [`docs/api.md`](docs/api.md) | **The complete public surface** — every option, column field, method and callback, the filter API, the keyboard map, the CSS tokens, the DOM contract |
-| [`packages/render-grid/docs/api.md`](packages/render-grid/docs/api.md) | **The engine's API** — `av-render-grid`: `RenderGrid`, reuse keys, measured rows, the cell lifecycle |
-| [`docs/react-api.md`](docs/react-api.md) | **The React API** — `av-grid/react`: the component and props, the update lanes, the instance ref, the filter bar, the non-goals |
-| [`docs/capabilities.md`](docs/capabilities.md) | What each subsystem does and what it measures |
-| [`docs/architecture.md`](docs/architecture.md) | The source tree, file by file |
-| [`docs/invariants.md`](docs/invariants.md) | The three rules that carry the performance — read before changing the render path |
-| [`docs/releasing.md`](docs/releasing.md) | How a version gets cut and published |
+| [01-minimal](https://andriy-viyatyk.github.io/av-grid/examples/01-minimal.html) | the smallest thing that works |
+| [02-columns](https://andriy-viyatyk.github.io/av-grid/examples/02-columns.html) | widths, types, alignment, inference |
+| [03-cell-rendering](https://andriy-viyatyk.github.io/av-grid/examples/03-cell-rendering.html) | `render`, `formatValue`, class hooks |
+| [04-sorting-filtering](https://andriy-viyatyk.github.io/av-grid/examples/04-sorting-filtering.html) | sorting, search, filters, the filter bar |
+| [05-selection-keyboard](https://andriy-viyatyk.github.io/av-grid/examples/05-selection-keyboard.html) | focus, ranges, row selection, the keyboard map |
+| [06-editing](https://andriy-viyatyk.github.io/av-grid/examples/06-editing.html) | `editable`, validation, dropdowns |
+| [07-clipboard](https://andriy-viyatyk.github.io/av-grid/examples/07-clipboard.html) | copy, cut, paste, Copy as… |
+| [08-theming](https://andriy-viyatyk.github.io/av-grid/examples/08-theming.html) | the CSS custom-property contract |
+| [09-benchmark](https://andriy-viyatyk.github.io/av-grid/examples/09-benchmark.html) | the 100k harness — run it yourself |
+| [10-customization](https://andriy-viyatyk.github.io/av-grid/examples/10-customization.html) | the customization hooks in one file |
+| [11-host-integration](https://andriy-viyatyk.github.io/av-grid/examples/11-host-integration.html) | `rowNoun`, `highlightString`, `extraElement`, a menu of your own |
+| [12-react](https://andriy-viyatyk.github.io/av-grid/examples/12-react.html) | the React wrapper, no build step |
+| [13-report](https://andriy-viyatyk.github.io/av-grid/examples/13-report.html) | pinned columns and a footer band — a report shape |
+| [14-groups](https://andriy-viyatyk.github.io/av-grid/examples/14-groups.html) | column groups and multi-column sort |
+| [15-external-data](https://andriy-viyatyk.github.io/av-grid/examples/15-external-data.html) | host-owned filtering and sorting, and the text filter |
+| [16-dialog](https://andriy-viyatyk.github.io/av-grid/examples/16-dialog.html) | a grid inside a modal `<dialog>` — popovers follow it into the top layer |
+| [17-tree-lazy](https://andriy-viyatyk.github.io/av-grid/examples/17-tree-lazy.html) | a tree whose children load on expand — a spinner in the chevron's slot, the gesture off |
+| [persephone-board](https://github.com/andriy-viyatyk/av-grid/tree/main/examples/persephone-board) | the grid inside a Persephone board |
+
+## Documentation
+
+| For users of the grid | |
+|---|---|
+| [`docs/api.md`](docs/api.md) | **The complete reference**: every option, column field, method and callback, filters, keyboard, CSS tokens, DOM contract. Starts with an index |
+| [`docs/react-api.md`](docs/react-api.md) | `av-grid/react`: what a React page has to know besides |
+| [The engine's reference](https://github.com/andriy-viyatyk/av-grid/blob/main/packages/render-grid/docs/api.md) | `av-render-grid` |
+| [`CHANGELOG.md`](CHANGELOG.md) | What changed, and what to look at when you upgrade |
+
+| For work on the grid | |
+|---|---|
+| [`docs/architecture.md`](https://github.com/andriy-viyatyk/av-grid/blob/main/docs/architecture.md) | The source tree, file by file |
+| [`docs/invariants.md`](https://github.com/andriy-viyatyk/av-grid/blob/main/docs/invariants.md) | The three rules that carry the performance. Read it before a change to the render path |
+| [`docs/capabilities.md`](https://github.com/andriy-viyatyk/av-grid/blob/main/docs/capabilities.md) | How each subsystem works and what it measures |
+| [`docs/decisions.md`](https://github.com/andriy-viyatyk/av-grid/blob/main/docs/decisions.md) | What was decided, and why |
+| [`docs/releasing.md`](https://github.com/andriy-viyatyk/av-grid/blob/main/docs/releasing.md) | How a version is published |
 
 ## Development
 
 ```bash
-npm test              # vitest — 737 tests
+npm test              # vitest, both packages
 npm run typecheck     # tsc --noEmit, strict
-npm run build         # typecheck + both packages: the engine, then the grid (ESM + UMD + types + CSS)
-npm run build:board   # bundle into the test boards (RenderGridTest gets the engine alone)
+npm run build         # typecheck, the engine, then the grid (ESM, UMD, types, CSS)
+npm run build:board   # bundle into the test boards
 ```
 
-Tests sit next to their subject as `*.test.ts`. They run under happy-dom, which does **no layout** —
-so a green suite proves logic and proves nothing about rendering or performance. That is what the
-boards under [`test-boards/`](test-boards/) are for: a real browser, real layout, and a harness on
-one global per board. Anything touching the render path gets a benchmark re-run and a row appended
-to [`tasks/benchmark-results.md`](tasks/benchmark-results.md).
+The tests run under happy-dom, which does no layout: a green suite says nothing about rendering or speed.
+The boards under [`test-boards/`](https://github.com/andriy-viyatyk/av-grid/tree/main/test-boards) are for that, in a real browser.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](https://github.com/andriy-viyatyk/av-grid/blob/main/LICENSE)

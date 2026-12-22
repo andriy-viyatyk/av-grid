@@ -19,10 +19,16 @@
     "types": "./dist/index.d.ts",
     "exports": {
         ".": {
-            "types": "./dist/index.d.ts",
-            "import": "./dist/render-grid.js",
-            "require": "./dist/render-grid.umd.cjs"
-        }
+            "import": {
+                "types": "./dist/index.d.ts",
+                "default": "./dist/render-grid.js"
+            },
+            "require": {
+                "types": "./dist/index.d.cts",
+                "default": "./dist/render-grid.umd.cjs"
+            }
+        },
+        "./package.json": "./package.json"
     },
     "files": [
         "dist",
@@ -39,7 +45,7 @@
         "typescript"
     ],
     "scripts": {
-        "build": "vite build && tsc -p tsconfig.build.json",
+        "build": "vite build && tsc -p tsconfig.build.json && node ../../scripts/node-types.mjs dist",
         "prepublishOnly": "npm run build"
     }
 }

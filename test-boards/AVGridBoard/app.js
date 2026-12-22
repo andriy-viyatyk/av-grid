@@ -7,7 +7,7 @@
  * like a grid" gets answered, because happy-dom does no layout and a green test suite can sit
  * on top of a blank box.
  *
- * Everything is on `window.avg`, so a whole session runs through browser_evaluate with no
+ * Everything is on `window.avg`, so a whole session runs through `editor.evaluate()` with no
  * clicking.
  */
 

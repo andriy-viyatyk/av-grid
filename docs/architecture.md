@@ -8,20 +8,25 @@ is written, see [`invariants.md`](invariants.md); for the public surface, [`api.
 
 ```
 av-grid/
-    CLAUDE.md                    ← the entry point: rules, pointers, current state
-    tasks/
-        goal.md                  ← the goal, scope, and API design principles
-        plan-done-01.md          ← the port, tasks 1–20 — done; its decision log still applies
-        plan-done-02.md          ← phase 6, customization, tasks 21–26 — done; ditto
-        benchmark-results.md     ← performance history; append after render-path changes
+    CLAUDE.md                    ← the entry point: where to look, commands, agreements
+    CHANGELOG.md                 ← what changed, and what to look at when upgrading
     docs/
-        api.md                   ← the complete public surface
+        api.md                   ← the complete public surface; in the npm package
+        react-api.md             ← what a React page has to know besides; in the npm package
         architecture.md          ← you are here
-        capabilities.md          ← what the grid does today, and what it measures
+        capabilities.md          ← how each subsystem works, and what it measures
+        decisions.md             ← what was decided and still binds, with the reason
+        history.md               ← the phases, and the plan of each
         invariants.md            ← the three rules that carry the performance
         boards.md                ← running and creating the test boards
+        releasing.md             ← how a version is published
+    tasks/
+        goal.md                  ← who the API is for, and the scope
+        plan.md                  ← the active plan; plan-done-*.md are the finished ones
+        benchmark-results.md     ← performance history; append after render-path changes
     scripts/
         build-css.mjs            ← emits dist/av-grid.css from the stylesheet module
+        node-types.mjs           ← makes the emitted types resolve in Node, from `import` and `require`
         sync-version.mjs         ← `npm version` hook: every version string of both packages, the lockfile
     vite.config.ts               ← dist/av-grid.js + .umd.cjs: self-contained, the engine bundled in
     vite.config.module.ts        ← dist/av-grid.module.js: the bundler build, engine external
@@ -42,6 +47,7 @@ av-grid/
                     RenderGrid.ts        ← the DOM shell: nine regions + rAF paint loop
                     Tail.ts              ← keeping the end in view while the content grows, for `followTail`
                     CellPool.ts          ← element recycling, optionally keyed by cell kind
+                    cellStyle.ts         ← `applyCellStyle`, which puts a cell in its place
                 measured/        ← measured row heights: an opt-in companion over the engine
                     MeasuredRowHeights.ts ← height policy; no DOM, so it unit-tests without a browser
                     MeasuredRowGrid.ts   ← DOM observation + the RenderGrid it owns
@@ -60,6 +66,8 @@ av-grid/
         clipboardTable.ts        ← the clipboard as a table of cells, with the values behind a grid's own copy
         columnState.ts           ← order, width and visibility of the columns as JSON, and back
         gridUtils.ts             ← row filtering, search words, column and sort questions
+        textFilterOps.ts         ← the operators of the text filter: name, label, needs a text
+        highlight.ts             ← the search-word markup a matching cell gets
         column-width.ts          ← content-based width detection
         model/                   ← grid state, ported from AVGrid/model/
             AVGridModel.ts       ← the hub every other model hangs off
@@ -77,6 +85,7 @@ av-grid/
             SelectedModel.ts     ← row selection, by row key
             EditingModel.ts      ← in-cell editing: one session per edit, addressed by key
             StructureModel.ts    ← rows and columns added and deleted
+            TreeColumnModel.ts   ← what the tree gutter of a row shows, and when it can be toggled
         view/                    ← the DOM, rewritten rather than transliterated
             ContextMenu.ts       ← what right-click offers, and the two hooks that change it
             Menu.ts              ← the menu itself: rows, submenus, keyboard, search
@@ -96,8 +105,7 @@ av-grid/
             VirtualList.ts       ← virtualized checklist: search, select-all, keyboard
             SelectColumn.ts      ← the checkbox column, as an ordinary Column
             GridInteractions.ts  ← every listener, all of them delegated from the root
-            cellDom.ts           ← setText / applyCellStyle, the two per-cell operations
-            highlight.ts         ← the search-word markup a matching cell gets
+            cellDom.ts           ← setText / appendClass, what every cell does on every paint
             icons.ts             ← SVG source strings
         styles/
             av-grid.css.ts       ← the whole stylesheet; single source of truth
@@ -107,15 +115,17 @@ av-grid/
             keys.ts              ← whose key it is: an input method's, the command modifier, a plain Tab
             utils.ts             ← the few helpers the grid actually uses
         react/                   ← the `av-grid/react` entry; imports the core by package name
-            index.ts             ← the subpath's whole surface: two components, two prop types
+            index.ts             ← the subpath's whole surface
             AVGridReact.tsx      ← create/destroy in a layout effect + the three update lanes
             AVGridFilterBar.tsx  ← the detached filter bar, mounted when the instance arrives
+            adapters.tsx         ← `reactEditor` / `reactFilterBody`: a component in a hook of the grid
     test-boards/                 ← Persephone boards used to run and debug the grid
         RenderGridTest/          ← the engine package alone (lib/render-grid.js): the 100k-row harness
         AVGridBoard/             ← the whole grid: rendering, interaction, theming
         CustomizationBoard/      ← the host hooks: every documented claim, checked
         ReactApp/                ← the React wrapper under a real React 19 (a Vite app, not a board)
-    examples/                    ← thirteen runnable standalone examples
+    examples/                    ← runnable standalone examples, and the live demo
+    tests/types/                 ← the published types, compiled as a consumer does
     temp/                        ← gitignored scratch space: notes, working files, nothing shipped
 ```
 
@@ -124,17 +134,16 @@ is two things at once (an edit, a cut or a paste in progress × new data, a thro
 each scenario checks which row and column was written. Two more compare what is *kept* with what would
 be computed anew, after random changes: `rowLayout.test.ts` in the engine (row heights between
 frames) and `src/columnChanges.test.ts` (rows across a column change). `src/keyboard.test.ts` is about
-the keys that are not the grid's, and about what a screen reader is told. Everything runs in the node environment except
-`RenderGrid.test.ts`, `AVGrid.test.ts`, `MeasuredRowGrid.test.ts` and
-`react/AVGridReact.test.tsx`, which need a DOM and opt into happy-dom with a per-file
-`// @vitest-environment happy-dom` docblock.
+the keys that are not the grid's, and about what a screen reader is told. `src/docs.test.ts` is about the
+documents: every link leads somewhere, and every public name is in the reference. Everything runs in the node environment
+except the files that begin with `// @vitest-environment happy-dom`.
 
 **The engine is its own package, and the grid reaches it only by name.** Every grid file imports
 `av-render-grid`; the aliases in `vite.config.ts` and `tsconfig.json` point that name at the
 engine's source, so tests and boards need no build step, while declaration emit
 (`tsconfig.build.json`) and `vite.config.module.ts` see the real package boundary. The engine never
-imports from the grid. Its entry is a superset of what av-grid re-exports: `getLength` / `getStarts`
-(used by `GroupHeader`) are exported by the engine only, so av-grid's public list did not change.
+imports from the grid. av-grid re-exports its names one by one, all but
+`minColumnWidth`, `getLength` and `getStarts`.
 
 **`measured/` is deliberately outside `render/`.** It is composed *over* the engine rather than
 being part of it: it constructs a `RenderGrid`, supplies its `rowHeight` and wraps its
@@ -168,7 +177,7 @@ Supporting code that AVGrid depends on, also under `C:\projects\persephone\src\r
 | `core/traits/` | Trait-based data binding for UIKit list components | Drop — UIKit-specific |
 | `theme/color.ts` | Theme color tokens | Replace with a CSS custom-property contract |
 | `shared/utils.ts` | misc helpers | Port the few functions actually used |
-| `shared/highlight.ts` | Wraps search words in `.highlighted-text`, as React nodes | **Rewritten** as `src/view/highlight.ts` — one markup string per cell instead of a node tree, because it runs for every visible cell of every repaint |
+| `shared/highlight.ts` | Wraps search words in `.highlighted-text`, as React nodes | **Rewritten** as `src/highlight.ts` — one markup string per cell instead of a node tree, because it runs for every visible cell of every repaint |
 
 Per-file port status for everything under `AVGrid/` and `RenderGrid/` is in
 [`tasks/goal.md`](../tasks/goal.md#file-inventory-and-port-status).

@@ -142,9 +142,8 @@ button.secondary {
  * this file that touches a cell, and it is the feature under test rather than the grid's own
  * look: these classes exist only because this board's own JavaScript asks for them.
  *
- * Each rule out-specifies `.avg-data-cell` on purpose. The grid injects its stylesheet during
- * `create()`, so it lands *after* this file, and a bare `.low-score` setting `color` loses the
- * tie to `.avg-data-cell`. `.grid-host .x` wins on specificity; `.avg-data-cell.x` also would.
+ * Each rule has two classes on purpose: the library's is `.avg-grid .avg-data-cell`, which a bare
+ * `.low-score` loses to. Its sheet comes first in the document, so two classes win.
  */
 .grid-host .flagged { color: var(--p-error, #f48771); }          /* onCellClass */
 .grid-host .low-score { color: var(--p-warning, #cca700); }      /* Column.cellClass, per cell */

@@ -24,8 +24,8 @@ npm run dev        # http://localhost:5199, strict port
 Then open it in the Persephone browser:
 
 ```
-open_url { url: "http://localhost:5199" }
-browser_take_screenshot { pageId }        # a11y snapshots hide layout bugs — look
+pages.openUrlInBrowserTab("http://localhost:5199")
+pages[id].editor.screenshot()        # a11y snapshots hide layout bugs — look
 ```
 
 **`av-grid` is aliased to `../../src`** (see [`vite.config.ts`](vite.config.ts)), so edits to the
@@ -49,7 +49,7 @@ Every control carries a stable id: `btn-rows-10k`, `btn-rows-100k`, `btn-rows-mu
 
 ```js
 // The shape of a round-trip check: interact, settle, then read both sides.
-browser_evaluate { pageId, expression: `(async () => {
+pages[id].editor.evaluate(`(async () => {
     window.__grid.focusCell(5, 1);
     await new Promise(r => setTimeout(r, 50));
     return {
@@ -57,7 +57,7 @@ browser_evaluate { pageId, expression: `(async () => {
         stats: document.getElementById("stats").textContent,
         log: window.__log,
     };
-})()` }
+})()`)
 ```
 
 What must stay true, whatever else changes:

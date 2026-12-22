@@ -3,9 +3,9 @@
 A dependency-free, framework-agnostic virtualized data grid that renders straight to the DOM.
 Built for 100,000+ rows with no lag while scrolling, selecting or editing.
 
-This page is the complete public surface. It is written to be read once, mid-task, to answer one
-question — so it is exhaustive and skimmable, and every entry carries the snippet you would
-actually type. Runnable standalone files live in [`../examples/`](../examples/).
+This page is the complete public surface. It is written to be read in parts, mid-task: find the
+section in the index below, and every entry carries the snippet you would actually type. Runnable
+standalone files are the [examples](https://github.com/andriy-viyatyk/av-grid/tree/main/examples).
 
 > **av-grid is not AG Grid.** The names differ by one character and nothing else does: av-grid
 > shares no API, no options and no lineage with it. There is no `columnDefs`, no `rowData`, no
@@ -13,27 +13,50 @@ actually type. Runnable standalone files live in [`../examples/`](../examples/).
 > page — a half-remembered AG Grid call is *plausible and wrong*, which is the expensive kind of
 > mistake. The UMD global is `AVGrid`, capital V.
 
-**Contents**
+**Index**
 
-- [Install and the minimum call](#install-and-the-minimum-call)
-- [The naming decision](#the-naming-decision)
-- [`AVGrid` statics](#avgrid-statics)
-- [Options](#options)
-- [Columns](#columns)
-- [What is inferred](#what-is-inferred)
-- [Instance methods](#instance-methods)
-- [Callbacks, at a glance](#callbacks-at-a-glance)
-- [Filtering](#filtering)
-- [The filter bar](#the-filter-bar)
-- [The context menu](#the-context-menu)
-- [Keyboard reference](#keyboard-reference)
-- [Theming](#theming)
-- [DOM contract](#dom-contract)
-- [Primitives](#primitives)
-- [Helpers](#helpers)
-- [The engine](#the-engine)
-- [Errors and warnings](#errors-and-warnings)
-- [Performance notes](#performance-notes)
+| Section | What it answers |
+|---|---|
+| [Install and the minimum call](#install-and-the-minimum-call) | The first grid on a page, which file to load, why a grid is blank |
+| [The naming decision](#the-naming-decision) | `key` and `name`, and no aliases |
+| [`AVGrid` statics](#avgrid-statics) | `create`, `createFilterBar`, `version`, `grid.element`, `grid.render` |
+| **[Options](#options)** | |
+| [Data](#data), [Row selection](#row-selection) | `rows`, `columns`, `getRowKey`; checkboxes, `focus`, `tabWraps` |
+| [Editing](#editing) | `editable`, `onEdit`, what happens when the rows change under an editor, how an editor opens |
+| [Adding and deleting](#adding-and-deleting-rows-and-columns) | The `can*` options, `newRow`, `rowNoun`, `provisional` rows |
+| [Saving what changed](#saving-what-changed--ondatachange) | `onDataChange`, one event per action |
+| [Clipboard](#clipboard), [Layout](#layout), [Presentation](#presentation) | `disableClipboard`; heights, `fitToWidth`, overscan; class names, `extraElement`, `footerRows` |
+| [The four class hooks](#the-four-class-hooks) | Colouring a cell, a header, a row |
+| [Sorting and filtering](#sorting-and-filtering), [`multiSort`](#multi-column-sort--multisort) | The options for both, and sorting by several columns |
+| [`treeColumn`](#tree-column--treecolumn) | A tree gutter over flat rows, children that load on expand |
+| [Context menu](#context-menu), [Cell events](#cell-events), [Change callbacks](#change-callbacks) | The remaining callbacks, each with when it fires |
+| **[Columns](#columns)** | The `Column` type with every field and default |
+| [`render`](#render--custom-cell-content), [`copyValue`](#copyvalue--what-a-cell-copies) | Drawing a cell, copying something else |
+| [Which hook feeds what](#which-hook-feeds-what) | What the screen, sort, search, filters, copy and paste each read |
+| [Sort hooks](#sorting-by-something-other-than-the-value) | `sortValue`, `rowCompare` |
+| [`dataType`](#datatype), [`displayFormat`](#displayformat), [`width`](#width) | Types, formats, pixels and percent |
+| [`hidden`](#hidden), [`pinned`](#pinned), [`isStatusColumn`](#isstatuscolumn), [`group`](#group--two-level-headers) | Hidden, sticky, non-data and grouped columns |
+| [`validate`](#validate), [`editor`](#editor--a-custom-cell-editor), [`options`](#options-1) | What a typed or pasted value becomes, your own editor, dropdowns |
+| [What is inferred](#what-is-inferred) | Columns, types and row keys when you leave them out |
+| **[Instance methods](#instance-methods)** | |
+| [Data](#data-1), [Rows and columns](#rows-and-columns) | `setRows`, `setColumns`, storing the column layout, adding and deleting |
+| [Sorting and search](#sorting-and-search), [Search highlighting](#search-highlighting), [Filters](#filters) | `setSort`, `searchString` or `highlightString`, `setFilters` |
+| [Row selection](#row-selection-1), [Editing](#editing-1) | `getSelected`, `startEdit`, `setCellValue`, `setCellValueByKey` |
+| [Clipboard](#clipboard-1) | Copy modes, `pasteText`, what a copy carries between grids |
+| [Focus and range selection](#focus-and-range-selection) | `focusCell`, `getCellAt`, how a focus is restored |
+| [Changing options later](#changing-options-later) | `setOptions`: all or nothing, `undefined`, what is read once |
+| [Introspection, painting, teardown](#options-introspection-painting-teardown) | `getState`, `refresh`, `scrollToRow`, `destroy` |
+| [Callbacks, at a glance](#callbacks-at-a-glance) | Which can veto, and the event types |
+| **[Filtering](#filtering)** | The filter object, a filter whose column is gone, the text filter, your own filter type, `onGetOptions`, server-side filtering, persistence |
+| [The filter bar](#the-filter-bar) | Mounting a bar, pinned chips, `filterLabel`, chips of your own |
+| [The context menu](#the-context-menu) | Adding items, replacing the menu, the item ids, `menuIcons` |
+| [Keyboard reference](#keyboard-reference) | Every key, `Tab` out of the grid, input methods |
+| [Theming](#theming) | The CSS tokens and where to set them |
+| [Scrolling and the scrollbars](#scrolling-and-the-scrollbars) | Which element scrolls |
+| [DOM contract](#dom-contract) | Classes and `data-*` to rely on, popovers in a `<dialog>`, footer rows, `extraElement` |
+| [Driving the grid from an agent](#driving-the-grid-from-an-agent) | Tests and synthetic events |
+| [Primitives](#primitives), [Helpers](#helpers), [The engine](#the-engine) | Everything else that is exported |
+| [Errors and warnings](#errors-and-warnings), [Performance notes](#performance-notes), [Limits](#limits) | |
 
 ---
 
@@ -58,14 +81,19 @@ keys are all inferred from the rows — see [What is inferred](#what-is-inferred
 
 **The host needs a height.** The grid measures its own root to decide what is on screen, so that
 height has to be *definite*. A host with a height (`height: 400px`, a flex child, `position:
-absolute`) gets a grid that fills it; a host with no height at all gets a pixel fallback, and the
-grid re-measures once on the next frame in case the page simply had not laid out yet. If a grid
-renders blank, `grid.getState().viewport.width` is the first thing to read — `0` is the answer to
-the commonest integration failure.
+absolute`) gets a grid that fills it, also when it is only shown later. A host with no height of its
+own gets a grid of 400 px, unless [`growToHeight`](#layout) says otherwise. If a grid renders blank,
+`grid.getState().viewport.width` is the first thing to read: `0` is the answer to the commonest
+integration failure.
 
-**Builds.** `dist/av-grid.js` (ESM), `dist/av-grid.umd.cjs` (UMD, global `AVGrid`),
-`dist/index.d.ts` (types), `dist/av-grid.css` (the stylesheet, if you would rather link it than
-let the grid inject it).
+**Builds.** A bundler takes the right file by itself. By hand:
+
+| File | |
+|---|---|
+| `dist/av-grid.js` | ES module, everything in one file |
+| `dist/av-grid.umd.cjs` | The same for a plain `<script>`, global `AVGrid` |
+| `dist/av-grid.module.js` | What `import "av-grid"` gives a bundler. It imports the [engine](#the-engine) by name, so it does not load in a page by itself |
+| `dist/av-grid.css` | The stylesheet, if you would rather link it than let the grid inject it |
 
 ```html
 <!-- UMD, no bundler -->
@@ -89,33 +117,13 @@ columns: [{ key: "score", name: "Score" }]     // ✅
 columns: [{ field: "score", title: "Score" }]  // ❌ — not accepted, not aliased
 ```
 
-Why, since Tabulator's `field` / `title` is at least as familiar:
+`key` is what `row[column.key]` reads, what a filter names in `columnKey`, what `onEdit` reports and what
+`deleteColumns()` takes: one word for one thing. `field` and `title` are ignored, and a column without a
+`key` throws.
 
-- **`key` is already the property name.** It is what `row[column.key]` reads, what a filter names
-  in `columnKey`, what `onEdit` reports, and what `deleteColumns()` takes. Calling the same string
-  `field` in the column and `columnKey` everywhere else would be two words for one thing.
-- **The reference uses it**, and the port's models are kept close to the reference so behaviour can
-  be diffed against it.
-- **`name` beats `title`** because `title` is an HTML attribute with a different meaning (the
-  tooltip), and a column literal carrying both would read as a contradiction.
-- **No aliases, deliberately.** Two ways to spell one thing is worse than either alone: examples
-  drift between them and generated code becomes inconsistent. So `field` and `title` are silently
-  ignored rather than accepted, and `validateColumns` raises on a column with no `key` at all.
-
-The reference's misspellings are **not** carried over. Type the correct spelling:
-
-| Reference | Here |
-|---|---|
-| `haderRenderer` | `headerRender` |
-| `cellRenderer` + `cellFormater` | `render` (one hook) |
-| `editFormater` | `editor` (a `CellEditor` factory, not a renderer — see [`editor`](#editor--a-custom-cell-editor)) |
-| `editRender` | `editor` — this library's own earlier name for the same field, removed because it could not work: it was handed a `CellContext`, so whatever it drew had no way to record a value, commit it or cancel |
-| `resizible` | `resizable` |
-| `dataAlignment` | `align` |
-| `TSortColumn`, `TFilter`, … | `SortColumn`, `Filter`, … (no `T` prefix) |
-
-One flat options object, no required call order: anything you can pass to `create()` you can pass
-to `setOptions()` later, and the two run the same code.
+There is one flat options object and no required call order: anything you can pass to `create()` you can
+pass to `setOptions()` later. See [Changing options later](#changing-options-later) for the three
+options that are read only once.
 
 ---
 
@@ -157,8 +165,7 @@ The library version string. Also exported as `version` from the package root, an
 ## Options
 
 Every option is optional except `rows`. Everything here can also be passed to
-`grid.setOptions({ … })` at any time. Two options have a part that is read at `create()` alone:
-`initialScroll`, and the filters that `persistFilters` finds in the storage. See
+`grid.setOptions({ … })` at any time, with three exceptions: see
 [Changing options later](#changing-options-later).
 
 ### Data
@@ -167,7 +174,7 @@ Every option is optional except `rows`. Everything here can also be passed to
 |---|---|---|---|
 | `rows` | `readonly R[]` | — | **Required.** The rows to display. |
 | `columns` | `Column<R>[]` | inferred | See [Columns](#columns). |
-| `getRowKey` | `(row: R) => string` | inferred | A stable row identity. Selection, focus and editing all address rows by it, so it survives sorting and filtering. |
+| `getRowKey` | `(row: R) => string` | [inferred](#what-is-inferred) | A stable, unique row identity. Selection, focus and editing all address rows by it, so they survive sorting and filtering. |
 
 ```js
 AVGrid.create(el, {
@@ -267,7 +274,7 @@ How an editor opens:
 Boolean columns have no text editor: `Space`, `Enter` or a double-click toggles them across the
 whole selection, and an editable boolean cell carries a checkbox that toggles on the first click
 (only the box toggles — the cell around it just selects). `Delete` clears every editable cell in
-the selection. A column with [`options`](#options) opens the **options editor** — a text box in
+the selection. A column with [`options`](#options-1) opens the **options editor** — a text box in
 the cell over the library's own themed, filtered list, rather than a native `<select>` — and one
 with [`editor`](#editor--a-custom-cell-editor) opens whatever you build. Per-column opt-outs:
 `readonly: true`, and any `isStatusColumn`.
@@ -293,8 +300,8 @@ type EditOrigin = "key" | "pointer" | "typing";
 | `rowNoun` | `string` | `"row"` | What this grid calls one of its rows, **singular** — the grid pluralises it. Feeds the three row items in the context menu and the add-row button. Columns are unaffected. |
 | `onAddRows` | `(e: AddRowsEvent<R>) => void \| boolean` | — | Before the insert. Return `false` to cancel; mutate `e.rows` to fill them in. |
 | `onDeleteRows` | `(e: DeleteRowsEvent<R>) => void \| boolean` | — | Return `false` to cancel — this is where a confirm goes. |
-| `onAddColumns` | `(e: AddColumnsEvent<R>) => void \| boolean` | — | |
-| `onDeleteColumns` | `(e: DeleteColumnsEvent<R>) => void \| boolean` | — | |
+| `onAddColumns` | `(e: AddColumnsEvent<R>) => void \| boolean` | — | Before the insert. Return `false` to cancel. |
+| `onDeleteColumns` | `(e: DeleteColumnsEvent<R>) => void \| boolean` | — | Before the delete. Return `false` to cancel. |
 
 ```js
 AVGrid.create(el, {
@@ -399,12 +406,7 @@ see [What a copy carries](#what-a-copy-carries).
 | `growToWidth` | `string` | — | The same, horizontally. |
 | `overscanRow` | `number` | `4` | Extra rows rendered outside the viewport. |
 | `overscanColumn` | `number` | `1` | Extra columns. |
-| `whiteSpaceY` | `number` | `20` | Height of the slack below the last row, so the final row can scroll clear of the edge. `0` removes it; raise it to make room for an `extraElement`. With [`footerRows`](#rows-pinned-to-the-bottom--footerrows) the default becomes `0` — the band is what the last row clears — but an explicit value is still honored, as room between the last data row and the band. There is deliberately no `whiteSpaceX` — see the note below. |
-
-**No `whiteSpaceX`.** The horizontal slack interacts with `fitToWidth` and percentage column widths
-through the column-fitting arithmetic, which has already produced one spurious horizontal
-scrollbar; a second control over it, with nothing asking for one, is how that comes back. Ask if
-you need it.
+| `whiteSpaceY` | `number` | `20` | Height of the slack below the last row, so the final row can scroll clear of the edge. `0` removes it; raise it to make room for an `extraElement`. With [`footerRows`](#rows-pinned-to-the-bottom--footerrows) the default becomes `0` — the band is what the last row clears — but an explicit value is still honored, as room between the last data row and the band. There is no `whiteSpaceX`: the horizontal slack goes with `fitToWidth` and with a percentage column. |
 
 ### Presentation
 
@@ -430,7 +432,8 @@ AVGrid.create(el, {
 
 ### The four class hooks
 
-Four hooks add class names, narrowest to widest. All are additive — they never replace the
+Four hooks add class names to data and header cells, narrowest to widest (`footerRowClass` and
+`columnGroupClass` do the same for theirs). All are additive — they never replace the
 built-in state classes — and all accept the same `ClassValue`: a string, an array (falsy entries
 dropped, so `[a && "x", b && "y"]` works), or nothing.
 
@@ -449,9 +452,9 @@ columns: [
 ]
 ```
 
-**⚠ Your rule has to out-specify `.avg-data-cell`.** The stylesheet is injected during
-`create()`, so it lands *after* the page's own `<style>`, and `.avg-data-cell` setting `color` is
-exactly as specific as a bare `.low`. Write the cell class into the selector:
+**⚠ Write `.avg-data-cell` into your selector.** The library's rule is
+`.avg-grid .avg-data-cell`, two classes, so a bare `.low` loses to it. Its stylesheet comes first in the
+document, so two classes of yours are enough:
 
 ```css
 .avg-data-cell.low      { color: #c00; }
@@ -473,7 +476,7 @@ once per row, so keep it a property read rather than a search.
 
 | Option | Type | Default | Notes |
 |---|---|---|---|
-| `sort` | `SortColumn \| SortColumn[] \| null` | `null` | The sort. Clicking a header cycles ascending → descending → none. **Arity follows `multiSort`**: a single object by default, an array with `multiSort: true`. A column sorts by `row[key]` unless it has a `sortValue` or a `rowCompare` — see [Sorting by something other than the value](#sorting-by-something-other-than-the-value). |
+| `sort` | `SortState \| null` | — | The sort. Clicking a header cycles ascending → descending → none. **Arity follows `multiSort`**: a single object by default, an array with `multiSort: true`. A column sorts by `row[key]` unless it has a `sortValue` or a `rowCompare` — see [Sorting by something other than the value](#sorting-by-something-other-than-the-value). |
 | `multiSort` | `boolean` | `false` | Sort by several columns at once — see [Multi-column sort](#multi-column-sort--multisort). |
 | `searchString` | `string` | — | Free-text filter. Every whitespace-separated word must appear in some column's *displayed* value — so a computed column with `formatValue` is searchable too. |
 | `highlightSearch` | `boolean \| "text" \| "background" \| "both"` | `true` | Mark the matched words inside the cells. See [Search highlighting](#search-highlighting). |
@@ -483,10 +486,10 @@ once per row, so keep it a property read rather than a search.
 | `onGetOptions` | `GetFilterOptions<R>` | — | Supply the options a filter popover offers, instead of the column's distinct values. May return a promise. |
 | `externalFilter` | `boolean` | `false` | The host owns filtering: the whole filter UI keeps working, but the grid never tests a row against `filters`. For rows that arrive already filtered, usually by a server. See [Host-owned filtering and sorting](#host-owned-filtering-and-sorting). |
 | `externalSort` | `boolean` | `false` | The host owns sorting: header clicks, arrows and `onSortChange` keep working, but the grid never reorders the rows. Independent of `externalFilter`. See [Host-owned filtering and sorting](#host-owned-filtering-and-sorting). |
-| `disableSorting` | `boolean` | `false` | |
+| `disableSorting` | `boolean` | `false` | A header click does not sort. `sort` and `setSort()` still do. |
 | `disableFiltering` | `boolean` | `false` | Take the funnel off every header. One column opts out with `filterType: null`. |
 | `disableColumnReorder` | `boolean` | `false` | Take header drag-reorder off every column. The gesture only: sort, filter, resize and `hidden` keep working, `onColumnsReorder` never fires, `setColumns()` still reorders. For a grid whose column order *is* the data's order — a pivot with one column per period. Flips live. |
-| `filterBar` | `boolean` | `false` | A bar of removable filter chips directly above the grid. Read at `create()`. |
+| `filterBar` | `boolean` | `false` | A bar of removable filter chips directly above the grid. See [The filter bar](#the-filter-bar). |
 
 ### Multi-column sort — `multiSort`
 
@@ -500,10 +503,9 @@ AVGrid.create(el, {
 ```
 
 **Arity follows the option.** With `multiSort: false` (the default) `sort`, `getSort()` and
-`onSortChange` hold one `SortColumn | undefined`, exactly as before the option existed. With
+`onSortChange` hold one `SortColumn | undefined`. With
 `multiSort: true` they hold a `readonly SortColumn[]` — `[]` when unsorted, first element sorts
-first. No consumer handles a union at runtime; passing an array without `multiSort` is a
-validation error that names the fix.
+first. Passing an array without `multiSort` throws; a single object with it is accepted.
 
 **The gesture.** A plain header click resets the sort to the clicked column (cycling
 ascending → descending → none when it is already the only sorted column, as always).
@@ -513,6 +515,11 @@ removes it from the list, and the other sorted columns stay put throughout. When
 columns sort, each sorted header shows its position number beside the arrow (`.avg-sort-pos`);
 with one, the header is pixel-identical to the single-sort look. `aria-sort` stays on the
 primary column only, per the ARIA recommendation.
+
+```ts
+interface SortColumn { key: string; direction: "asc" | "desc" }
+type SortState = SortColumn | readonly SortColumn[];
+```
 
 `Column.sortValue` keeps its once-per-row contract in a multi-sort (the levels decorate into one
 tuple per row), and a level with a `rowCompare` compares rows pairwise as always. Ties at every
@@ -562,7 +569,7 @@ that keep a matched leaf's ancestors) is deliberately not in the library.
 | `depth` | `(row) => number` | One indent guide per level; `0` for a root. |
 | `hasChildren` | `(row) => boolean` | `true`: a chevron. `false`: a stub of the same width, so leaves align with folders. |
 | `expanded` | `(row) => boolean` | Which way the chevron points. Read on every paint — the host's state, never the grid's. |
-| `indentSize` | `number` | Pixels per level. Default `16`. |
+| `indentSize` | `number` | Pixels per level. Default `16`, or the token `--avg-tree-indent`. |
 | `chevrons` | `boolean \| (row) => boolean` | Whether the chevron **slot** exists. `false`: guides only, and labels move left by the slot's width. A function decides per row — a first level that is always expanded wants no chevron and no slot on its rows: `(r) => r.depth > 0`. A row without a slot has no gesture either. Default `true`. |
 | `busy` | `(row) => boolean` | This row's children are **on their way**: the chevron is replaced by a spinner in the same slot and the gesture is off. Only asked where there is a slot and `hasChildren` is true. Absent by default, and an absent predicate is never called. See below. |
 | `spinner` | `(row) => string \| Element \| null \| undefined` | What to draw while `busy` holds. Default: the built-in spinner. `null` / `undefined` keeps it. Called when a slot **enters** the busy state, not per paint — and the element arm must return a *fresh* element each call, because cells are pooled and appending a node moves it. |
@@ -575,8 +582,7 @@ in every other case — a leaf, the other direction — the arrow moves the focu
 the keys never go dead on a tree. Without `onTreeToggle` the chevrons still show open / closed (and
 `aria-expanded` still reports it), they are just inert, and both arrows navigate. After calling
 `onTreeToggle` the grid repaints that row itself, so a toggle the host answers with no row change
-(collapsing a folder whose children are all filtered out) still turns the chevron. The precedent is
-`disableSorting`: state shown, affordance off.
+(collapsing a folder whose children are all filtered out) still turns the chevron.
 
 **Children that load on expand — `busy`.** A tree whose deepest level is fetched when its
 chevron is pressed has a state the other fields cannot say: *this row has children, they are on
@@ -671,7 +677,7 @@ See [The context menu](#the-context-menu).
 
 | Option | Type | Fires when |
 |---|---|---|
-| `onSortChange` | `(sort: SortColumn \| undefined) => void` | The sort changed. |
+| `onSortChange` | `(sort: SortState \| undefined) => void` | The sort changed, by a header click or `setSort()`. One `SortColumn` or `undefined`; with `multiSort`, always an array. |
 | `onFiltersChange` | `(filters: Filter[]) => void` | The filters changed — from the API, a funnel or a chip alike. Receives the normalized list, safe to hand straight back to `setFilters()`. |
 | `filterLabel` | `(filter, column, defaultText) => string \| undefined` | A filter-bar chip is drawn. Return your word for it, or `undefined` to keep the built-in text. See [The filter bar](#the-filter-bar). |
 | `onColumnResize` | `(columnKey: string, width: number) => void` | A column is being resized: once per step of the drag. |
@@ -711,10 +717,10 @@ interface Column<R = any> {
     dataType?: "string" | "number" | "boolean";
     displayFormat?: DisplayFormat;
     hideZero?: boolean;             // show a 0 as an empty cell; display only — default false
-    align?: "left" | "center" | "right";
+    align?: "left" | "center" | "right";  // default: numbers right, booleans center, the rest left
 
-    resizable?: boolean;
-    readonly?: boolean;
+    resizable?: boolean;            // default true
+    readonly?: boolean;             // default false: editable when the grid is
     pinned?: "left" | "right";      // sticky data column; "left" leads, "right" trails
     isStatusColumn?: boolean;       // non-data chrome pinned left (checkbox, row number)
     group?: string;                 // the label drawn over this column — the two-row header
@@ -725,7 +731,7 @@ interface Column<R = any> {
                                     // starts with; null takes the funnel off
     textFilterOps?: TextFilterOp[]; // the "text" popover's chips; add "blank" / "notBlank"
     filter?: FilterDefinition<R>;   // a filter type of your own, in place of the checklist
-    filterValues?: (row: R) => readonly unknown[]; // options filter values for a multi-valued row
+    filterValues?: (row: R) => readonly unknown[]; // the checklist's values, for a cell that holds several
 
     validate?: (column: Column<R>, row: R, value: any) => any;
     options?: any[] | (() => any[] | Promise<any[]>);
@@ -747,9 +753,8 @@ columns: [
 
 ### Customization, at a glance
 
-Seven hooks cover what a host normally reaches for. Each is additive: it extends the built-in
-behaviour rather than replacing it, and a hook you do not supply costs nothing — the context
-object it would receive is not even allocated.
+Plain functions on a column or on the options, no registration. A hook you do not supply costs
+nothing: the context object it would receive is not even allocated.
 
 | I want to… | Hook | Where |
 |---|---|---|
@@ -759,11 +764,12 @@ object it would receive is not even allocated.
 | draw the cell differently | `Column.render` | [`render`](#render--custom-cell-content) |
 | edit it with my own control | `Column.editor` | [`editor`](#editor--a-custom-cell-editor) |
 | filter it my way | `Column.filter` | [`column.filter`](#columnfilter--a-filter-type-of-your-own) |
+| offer several values of one cell in the checklist | `Column.filterValues` | [`onGetOptions`](#ongetoptions--supply-the-options-yourself) |
 | sort it my way | `Column.sortValue` / `rowCompare` | [sorting by something else](#sorting-by-something-other-than-the-value) |
 | copy something other than what it shows | `Column.copyValue` | [`copyValue`](#copyvalue--what-a-cell-copies) |
 
-[`examples/10-customization.html`](../examples/10-customization.html) is all of them in one
-runnable file.
+[`examples/10-customization.html`](https://github.com/andriy-viyatyk/av-grid/blob/main/examples/10-customization.html)
+has them in one runnable file.
 
 ### `render` — custom cell content
 
@@ -847,7 +853,7 @@ colour swatch.
 ```
 
 It receives the same `CellContext` as `render` and is used by **every** copy path — ctrl+C,
-ctrl+X, all four Copy as… modes and `getSelectionText()` — so they cannot disagree. The return
+ctrl+X, every [copy mode](#clipboard-1) and `getSelectionText()` — so they cannot disagree. The return
 value is not stringified on the way out, so `copyAsJson` keeps a number a number.
 
 Copy only. There is no `pasteValue`: `validate` already coerces an incoming value on typing,
@@ -865,8 +871,8 @@ each one tries; the first hook present wins.
 | **What the cell shows** | `render` → the checkbox/tick (`dataType: "boolean"`) → `formatValue` → `displayFormat` → `row[key]`, a `0` shown empty under `hideZero` |
 | **Sorting** | `rowCompare` → `sortValue` → `row[key]`; whichever value is reached is compared by its runtime type (number, string via `localeCompare`, `Date` by instant, boolean). A column of several types sorts by type first: missing, number, `NaN`, date, text, boolean |
 | **The search box** | `formatValue` → `displayFormat` → `row[key]` |
-| **A filter's row test** | `filter.match(value, row, column)` when the column has a custom `filter`, which reads whatever it likes; a `"text"` filter matches the search box's projection — `formatValue` → `displayFormat` → `row[key]`, as the text on screen, case-insensitive; otherwise (`"options"`) `formatValue` → `row[key]`, compared by value: a `Date` by its instant, an object by its content |
-| **A filter's option list** | values from `formatValue` → `row[key]`, each once; each label through `displayFormat` |
+| **A filter's row test** | `filter.match(value, row, column)` when the column has a custom `filter`, which reads whatever it likes; a `"text"` filter matches the search box's projection — `formatValue` → `displayFormat` → `row[key]`, as the text on screen, case-insensitive; otherwise (`"options"`) `filterValues` → `formatValue` → `row[key]`, compared by value: a `Date` by its instant, an object by its content |
+| **A filter's option list** | values from `filterValues` → `formatValue` → `row[key]`, each once; each label through `displayFormat` |
 | **Copy** | `copyValue` → `formatValue` → `displayFormat` → text of `render` → `row[key]` |
 | **Paste** | `validate`, with the text → the copied value itself, [where the column can hold it](#what-a-copy-carries) → `defaultValidate` for the column's `options` and `dataType` |
 
@@ -943,26 +949,19 @@ type DisplayFormat = "text" | "date" | "dateTime" | "phone";
 
 A value the format is not for — `"n/a"` in a date column — is shown as it is, not as an empty cell.
 
-For another pattern or a time zone, use `formatValue`. (The type used to list
-`date:<pattern>` and `utcToLocal:<pattern>` as well. They were never implemented and drew empty cells;
-an untyped page that still passes one now sees the value without a format.)
+For another pattern or a time zone, use `formatValue`.
 
 ### `hidden`
 
 `hidden: true` takes a column off the screen and nothing else. The column stays in `getColumns()`
-and in `onColumnsChange`, and it stays **a column**: a filter or a sort naming it is still valid,
-stays applied, and keeps narrowing or ordering the rows — so a host that holds `columns` and
-`filters` in its own state and echoes both back after hiding a filtered column is fine, and so is
-a filter or sort restored from storage against a column the user has since hidden. Hiding is the
-only way to take a column off the screen without losing what is attached to it; removing it from
-the array is what makes a filter on it an unknown-column error.
+and in `onColumnsChange`. A filter or a sort on it stays applied, can be set and changed, and matches
+and orders exactly as when the column was shown: by its own `formatValue`, `displayFormat`, `filter`,
+`sortValue` and `rowCompare`. Taking the column out of the array instead keeps the filter and the sort
+too, but not what the column says about them: see [A filter outlives its column](#a-filter).
 
-A hidden column's filter matches exactly what it matched while the column was shown — the column's
-own `formatValue`, `displayFormat` or `filter` definition — and its bar chip still reads by the
-definition's `label`. Sorting keeps the column's `sortValue` / `rowCompare`. Only two things follow
-the visible set: `searchString` searches the columns on screen, and the filter popover cannot open
-on a column that has no header. `data-col` indexes the visible columns; see the
-[DOM contract](#dom-contract).
+Two things follow the visible columns. `searchString` searches the columns on screen. And
+`showFilterPopover()` for a hidden column needs an `anchor`, because there is no header to open at; a
+filter chip is one.
 
 ### `pinned`
 
@@ -1000,8 +999,6 @@ columns scroll under it:
 
 For a **non-data** left column — the checkbox, a row number — use `isStatusColumn: true`
 (below) instead: that is what turns off focus, editing, copy and the header affordances.
-(Until 2.8.0 `pinned: "left"` *was* `isStatusColumn` by another name; the two split so that a
-sticky identity column keeps its data affordances. `pinned: "right"` behavior is unchanged.)
 
 A pinned column needs a **fixed** `width`: a percentage is resolved by stretching the
 scrolling columns to fit, which the pinned bands are excluded from, so a percentage width on a
@@ -1056,7 +1053,7 @@ The rules, all chosen so the option cannot be half-applied:
 | | |
 |---|---|
 | **Order is normalized** | Columns of one group are gathered together if the array interleaves them — stable, each group anchored where it first appears. `getColumns()` returns the normalized order. |
-| **Reorder is off** | While groups are shown, no header is draggable: a grouped order is a prepared view (`disableColumnReorder: true` makes that state the host's choice as well as the library's, groups or not). Sort, filter, resize and `hidden` all still work — a filter or sort on a hidden column stays applied, see [`hidden`](#hidden); a hidden column just shrinks its group, and hiding all of a group's columns removes its cell. |
+| **Reorder is off** | While groups are shown, no header is draggable: a grouped order is a prepared view. Sort, filter, resize and [`hidden`](#hidden) all still work; a hidden column just shrinks its group, and hiding all of a group's columns removes its cell. |
 | **Pinned columns cannot be grouped** | `pinned` (either edge, either spelling) plus `group` is a validation error — the sticky corners keep their plain tall headers. |
 | **Groups do not nest** | Two levels, full stop. |
 | **Affordances stay on the leaf header** | A group cell has no sort, no funnel, no resize grip. It shows its `group` string, or what the hooks below return. |
@@ -1086,7 +1083,7 @@ row's ARIA semantics are unchanged by the band.
 A number of pixels, or a percentage string (`"25%"`). A user resize overrides it and is reported
 through `onColumnResize`; `getState().columns[i].width` reports what the grid is actually drawing.
 
-**Omitted, the width is detected from the content** — the header label and the first 50 rows,
+**Omitted, the width is measured from the content** — the header label and the first 50 rows,
 measured as the cell will *display* them, so a `formatValue` or a `displayFormat` is what counts
 and not the raw value behind it. Detection applies whether the columns were inferred or you wrote
 them out yourself, and is bounded to 60–300 px. Two cases fall back to a flat 140 px, because
@@ -1365,7 +1362,7 @@ The sort and the filters are not in it: they have `getSort()` and `getFilters()`
 
 ```js
 grid.addRows([{ id: 9, name: "Ada" }]);      // at the end
-grid.addRows([{ id: 9, name: "Ada" }], 0);   // at the top
+grid.addRows([{ id: 10, name: "Bo" }], 0);   // at the top
 grid.deleteRows(["3", "7"]);
 ```
 
@@ -1387,6 +1384,10 @@ grid.setSort({ key: "score", direction: "desc" });
 grid.setSort(undefined);            // unsorted
 grid.setSearchString("lovelace");   // across every column's displayed value
 ```
+
+A sort outlives its column, as [a filter does](#a-filter): when `setColumns()` takes the sorted column
+away, the rows stay sorted by `row[key]`, and what `getSort()` gives is accepted back, in either
+direction. Any other key that no column has throws.
 
 ### Search highlighting
 
@@ -1413,14 +1414,10 @@ AVGrid.create(el, { rows, searchString: "ada", highlightSearch: "both" });
 grid.setOptions({ highlightSearch: false });    // any time, not only at create()
 ```
 
-**Which one is right depends on the host's accent, and there is no recommending it in advance.**
-The default is the colour alone; change it only if asked, or if you have looked. A pale accent
-can read *dimmer* than the text around it, which a tint fixes; a saturated one makes the tint a
-solid block behind text of nearly its own colour, which is worse than the default — that is a
-real report, from a dark theme where `"both"` lost to plain `"text"`. Two screenshots settle it
-in a way reasoning about the theme does not. The one shape with a reason of its own is
-`"background"`: on a column that carries its own colours — a status, a rating — it marks without
-recolouring text whose colour already means something.
+Keep the default unless asked, or unless you have looked. A pale accent can read dimmer than the text
+around it, where a tint helps; a saturated one makes the tint a solid block behind text of nearly its
+own colour. `"background"` has a reason of its own on a column whose text colour already means
+something, a status or a rating.
 
 What is and is not marked:
 
@@ -1465,10 +1462,8 @@ arrived at from a search result marks both terms. `highlightSearch` governs both
 to either source, and `false` silences both. `c.highlight()` marks both too, so a `render` column
 does not go unmarked beside a plain one.
 
-Cost, on the 100k-row board with a search active: **60 fps scrolling and a full repaint of every
-visible cell in 0.1 ms with 0 DOM mutations** — the same numbers as with no search. A cell with
-no match never leaves the plain-text path, and the shape is one attribute on the root, so
-switching between `"text"`, `"background"` and `"both"` repaints nothing.
+A search costs a repaint nothing, and switching the shape repaints nothing: it is one attribute on the
+root.
 
 ### Filters
 
@@ -1482,7 +1477,8 @@ See [Filtering](#filtering) for the shapes.
 | `removeFilter(columnKey)` | `void` | |
 | `clearFilters()` | `void` | |
 | `isFiltered(columnKey)` | `boolean` | What the header funnel's indicator asks. |
-| `showFilterPopover(columnKey, options?)` | `Promise<Filter \| undefined>` | Opens the popover and resolves when it closes. The filter is already applied by then. |
+| `showFilterPopover(columnKey, options?)` | `Promise<Filter \| undefined>` | Opens the popover and resolves when it closes: with the filter that was applied, already in effect, or `undefined` when it was dismissed. |
+| `describeFilter(filter)` | `{ name, values, title }` | The strings of the filter's chip, for [a bar of your own](#a-bar-of-your-own). |
 
 ```js
 grid.applyFilter({ columnKey: "status", value: ["open"] });   // filter to open rows
@@ -1592,15 +1588,8 @@ event, which needs no permission. `copySelection()` and `paste()` are the progra
 Firefox refuses), so they resolve `false` more often than you would like. `pasteText()` has no
 such problem.
 
-That split would matter in a host that suppresses the native event: `Ctrl+C` would reach the grid
-as a `keydown` with no `copy` event behind it, and nothing would be written. **No such host has
-turned up yet** — the one that was reported, a Persephone board iframe, was retested by hand and
-copies fine. Before you conclude you have found one, read
-[Driving the grid from an agent](#driving-the-grid-from-an-agent): a **synthetic** `keydown` never
-produces a `copy` event on any browser, so a harness that dispatches one reproduces the symptom
-everywhere. Check `e.isTrusted` and `document.hasFocus()` first.
-
-If you do land in such a host, bind the key yourself and take the other path:
+In a host that suppresses the native event, `Ctrl+C` reaches the grid as a `keydown` with no `copy` event
+behind it. Bind the key yourself there:
 
 ```js
 grid.element.addEventListener("keydown", (e) => {
@@ -1610,6 +1599,8 @@ grid.element.addEventListener("keydown", (e) => {
 });
 ```
 
+A test that sends the `keydown` itself sees the same thing in every browser: see
+[Driving the grid from an agent](#driving-the-grid-from-an-agent).
 
 ### Focus and range selection
 
@@ -1620,6 +1611,9 @@ grid.element.addEventListener("keydown", (e) => {
 | `clearFocus()` | `void` | |
 | `focusCell(rowIndex, colIndex, withScroll?)` | `void` | Discards any selection. |
 | `focusCellByKey(rowKey, columnKey, withScroll?)` | `boolean` | The same by keys. `false`, with the focus left where it is, when the row or the column is not displayed. An unknown column key throws. |
+| `selectRange(rowStart, colStart, rowEnd, colEnd)` | `void` | The focus lands on the end corner, as after a drag. |
+| `getSelection()` | `GridSelection<R> \| undefined` | `{ rows, columns, focusRow, focusCol, rowRange, colRange }`: the selected row objects and columns, where the focus is, and the ranges as `[first, last]`. |
+| `focus()` | `void` | Give the grid keyboard **DOM** focus, so arrow keys reach it without a click first. The focused cell and the selection are untouched. Rarely needed: a press inside the grid does it. |
 | `getCellAt(element)` | `CellAt<R> \| undefined` | The data cell an element is in. See below. |
 
 **What is under the pointer.** `getCellAt` takes any element, usually `event.target`, and answers with the
@@ -1640,9 +1634,6 @@ grid.element.addEventListener("pointermove", (e) => {
 | `truncated` | The text ends in an ellipsis. A `render` column is measured when it wraps its text in `<span class="avg-cell-text">`, which is also what gives it the ellipsis. |
 
 It is `undefined` for a header, a footer row, the checkbox column and everything outside the grid.
-| `selectRange(rowStart, colStart, rowEnd, colEnd)` | `void` | The focus lands on the end corner, as after a drag. |
-| `getSelection()` | `GridSelection<R> \| undefined` | The selected rows and columns, with their index ranges. |
-| `focus()` | `void` | Give the grid keyboard **DOM** focus, so arrow keys reach it without a click first. The focused cell and the selection are untouched — this is `grid.element.focus({ preventScroll: true })` and nothing else. Rarely needed: any press inside the grid already does it, unless the press lands on a control that takes focus itself — an open editor, or a `<button>` a `render` hook drew. |
 
 **The focus is also an option**, so it can be restored at `create()` and driven from a host that
 holds it in state:
@@ -1704,13 +1695,13 @@ grid.setOptions({ columns, rows, sort: { key: "city", direction: "asc" } });
 - **Callbacks in the call hear about it.** A new `onVisibleRowsChange` that comes with new `rows` is the
   one that gets them.
 
-Two things are read at `create()` alone. `initialScroll` is ignored later. `persistFilters` given later
-decides where filters are stored from the next change on, but what is in the storage already is not
-applied. And a `filterBar` can be switched on only in a grid that was created with one.
+Three things belong to `create()`:
 
-> **Since 2.16** `setOptions()` refuses what `create()` refuses. Before, it stored a `rowHeight` of `-5`
-> or a `getRowKey` that is not a function without a word, ignored `rows: null`, `growToHeight`,
-> `growToWidth` and `name`, and could apply half of a call before it threw.
+- `initialScroll` is ignored later.
+- `persistFilters` given later decides where filters are stored from the next change on. What is in the
+  storage already is not applied.
+- `filterBar` can be switched on only in a grid that was created with one. Others get a warning; mount a
+  bar with [`createFilterBar()`](#the-filter-bar) instead.
 
 ### Options, introspection, painting, teardown
 
@@ -1721,7 +1712,7 @@ applied. And a `filterBar` can be switched on only in a grid that was created wi
 | `isDestroyed()` | `boolean` | |
 | `getFilterBar()` | `FilterBar<R> \| undefined` | The bar `filterBar: true` created. Bars from `createFilterBar()` are the caller's. |
 | `refresh()` | `void` | Repaint every visible cell. The escape hatch for data mutated in place. |
-| `revalidate()` | `void` | Re-check the scroll position after moving the grid in the DOM, and repair it if the browser discarded it. See [Surviving a host that moves the grid](../packages/render-grid/docs/api.md#surviving-a-host-that-moves-the-grid). |
+| `revalidate()` | `void` | Re-check the scroll position after moving the grid in the DOM, and repair it if the browser discarded it. See [Surviving a host that moves the grid](https://github.com/andriy-viyatyk/av-grid/blob/main/packages/render-grid/docs/api.md#surviving-a-host-that-moves-the-grid). |
 | `scrollToRow(row, align?)` | `Promise<void>` | `align`: `"top" \| "center" \| "bottom" \| "nearest"` (default). |
 | `scrollToRowAfterPaint(row, align?)` | `void` | **Use this one when the row set has just changed.** See below. |
 | `scrollToCell(row, col)` | `Promise<void>` | |
@@ -1737,23 +1728,12 @@ replacement scrolls against the *old* extent: the request is silently clamped, t
 correctly and is simply at the wrong place, and nothing re-issues it.
 
 ```js
-grid.data.setRows(filtered);
+grid.setRows(filtered);
 grid.scrollToRowAfterPaint(matchIndex, "center");   // not scrollToRow
 ```
 
-Measured on a list grown from 20 rows to 3,000 in one turn and asked for row 2,000 — a request for
-`scrollTop: 48000`:
-
-| | lands at |
-|---|---|
-| `scrollToRow(2000)` | **100** — the entire old extent |
-| the same call inside `setTimeout(0)` | **100** |
-| the same call inside one `requestAnimationFrame` | **100** |
-| `scrollToRowAfterPaint(2000)` | **48000** |
-
-Neither deferral helps: `setTimeout(0)` lands after the microtask that recomputes the geometry but
-before the frame that applies it, and a `requestAnimationFrame` registered at that moment runs
-*before* the paint's own frame. Only the paint knows the extent is now real.
+A `setTimeout(0)` or one `requestAnimationFrame` around `scrollToRow` does not help: both run before the
+frame that applies the new height.
 
 One request is held at a time and the newest replaces it, so calling this repeatedly while rows
 churn scrolls once, to the row asked for last.
@@ -1779,7 +1759,7 @@ interface AVGridStateSnapshot<R = any> {
     sourceRowCount: number;   // given to the grid
     columnCount: number;      // including the checkbox column
     columns: ColumnStateSnapshot[];
-    sort?: SortColumn;
+    sort?: SortState;         // an array with `multiSort`
     searchString?: string;
     filters: Filter[];        // normalized
     rowHeight: number;
@@ -1799,8 +1779,9 @@ interface ColumnStateSnapshot {
     align?: Alignment;
     sorted?: "asc" | "desc";
     filtered: boolean;
-    editable: boolean;              // would a click open an editor here?
+    editable: boolean;              // would a double-click open an editor here?
     isStatusColumn?: boolean;
+    pinned?: "left" | "right";      // the edge, whichever option declared it
     hasRender: boolean;             // a custom renderer is installed
     hasOptions: boolean;            // edits through the dropdown
     hasEditor: boolean;             // the column supplies its own editor
@@ -1856,7 +1837,7 @@ Which callbacks can **veto** by returning `false`, and which are notifications:
 | `onInvalidEdit` | After a rejection, or after the row or column of an open edit was removed | — |
 | `onSelectionChange` | After | — |
 | `onFocusChange` | After | — |
-| `onSortChange` | After — one `SortColumn`, or an array with `multiSort: true` | — |
+| `onSortChange` | After | — |
 | `onFiltersChange` | After | — |
 | `onColumnResize` / `onColumnResizeEnd` / `onColumnsReorder` / `onColumnsChange` | After | — |
 | `onDataChange` | After all of one action | — |
@@ -2085,7 +2066,7 @@ interface FilterDefinition<R = any> {
 interface FilterBody {
     element: HTMLElement;
     getValue: () => any;      // read when Apply is pressed; nullish removes the filter
-    focus?: () => void;       // defaults to the first control in `element`
+    focus?: () => void;       // default: the first control in `element`
     destroy?: () => void;     // called every way the popover closes
 }
 
@@ -2122,16 +2103,11 @@ getValue: () => ({
 match: (v, row) => row.created >= v.fromMs && row.created <= v.toMs,   // two comparisons
 ```
 
-The value is data you control, which is why there is no second `prepare`-style hook. Measured on
-100,000 rows: a `match` written this way filters them in **1.7 ms** — *less* than the built-in
-options test on the same rows, which resolves `formatValue` and `optionMatches` per row — and the
-identical filter re-parsing its bounds inside `match` takes **90 ms**, fifty-six times as long.
-That is the whole cost of getting this wrong. See
-[`tasks/benchmark-results.md`](../tasks/benchmark-results.md).
+On 100,000 rows a `match` written this way costs less than the built-in checklist's test; the same filter
+parsing its bounds inside `match` takes fifty times as long.
 
-**Persistence is JSON.** The value is stored as it stands, with ISO date strings revived into
-`Date`. Add `serialize` / `deserialize` only when the value cannot survive that — a `RegExp`, a
-`Map`, or an `Infinity` you would rather rebuild than trust. A stored filter whose column no longer
+**Persistence is JSON**, and what comes back is what `JSON.parse` gives: a `Date` in the value is text
+again. Add `serialize` / `deserialize` when that is not enough — a `Date`, a `RegExp`, a `Map`. A stored filter whose column no longer
 has that definition is **dropped with a warning** rather than silently filtering nothing.
 
 A definition missing `name`, `create`, `label` or `match` throws from `create()`, naming the column
@@ -2162,12 +2138,11 @@ array is logged and leaves an empty list.
 interface DisplayOption<T = any> { value: T; label: string; italic?: boolean; count?: number }
 ```
 
-An option's optional `count` is displayed at the right of its checklist row. The built-in
-`defaultFilterOptions(..., withCounts = false)` can populate it when `withCounts` is true; counts
-are rows containing each value after the other filters and search, with the current column's
-filter excluded. For a multi-valued column, a row matches when **any** value from
-`filterValues(row)` is selected, and each option is counted at most once per row. This affects only
-the built-in options filter; display, copy, sort and search still use the ordinary column value.
+An option's optional `count` is displayed at the right of its checklist row. [`defaultFilterOptions()`](#helpers) makes the built-in list, with counts when asked.
+
+**A cell with several values** — tags, assignees — gives them to the checklist with
+`filterValues: (row) => row.tags`. A row passes when **any** of them is selected. Only the checklist reads
+it; display, copy, sort and search use the ordinary value of the column.
 
 ### Host-owned filtering and sorting
 
@@ -2225,7 +2200,8 @@ AVGrid.create(el, { rows, persistFilters: { name: "orders" } });
 
 Stored under `Filters-${name}`. **Passing the object is the consent** — nothing is written
 otherwise, and there is no default-on form. Stored filters take precedence over the `filters`
-option, which stays the default for a first visit. A value comes back with the type it had: a `Date`
+option, which stays the default for a first visit. What is stored includes the values filtered by. A value of the
+checklist comes back with the type it had: a `Date`
 as a `Date`, and text that looks like a date as text. (Filters stored by 2.15.1 or earlier do not say
 which it was, so the column's rows decide; with no rows yet at `create()`, such a filter is dropped
 with a warning.)
@@ -2305,10 +2281,9 @@ it is the chip's tooltip too. `describeFilter()` honours it, so chips you draw y
 with the bar. A throw is caught, warned once naming the column, and the default text shows. It
 names the **bar** chip only; the operator chips inside the text popover keep their labels.
 
-`filterBar` is read at `create()`, because the grid wraps itself in a flex column to make room and
-that is not something to do to a page later. `setOptions({ filterBar: false })` still takes the
-bar away, and `true` puts it back on a grid that was *created* with one — on a grid that was not,
-it warns and points you at `createFilterBar()`.
+`filterBar` belongs to `create()`, because the grid wraps itself in a flex column to make room.
+`setOptions({ filterBar: false })` takes the bar away, and `true` puts it back on a grid that was created
+with one.
 
 ### A bar of your own
 
@@ -2512,7 +2487,7 @@ itself.
 `multiSort: true`, Ctrl+click (Cmd+click on macOS) appends a sort level, but that is a pointer
 gesture too. A keyboard-first consumer sorts through its own UI and `grid.setSort()`. Named as a
 known gap in
-[capabilities.md](capabilities.md#accessibility--what-conformance-we-claim), not hidden.
+[capabilities.md](https://github.com/andriy-viyatyk/av-grid/blob/main/docs/capabilities.md#accessibility--what-conformance-we-claim), not hidden.
 
 ### Editing
 
@@ -2527,7 +2502,7 @@ known gap in
 | `←` / `→` / `Home` / `End` (in the editor) | Move the caret; the grid does not act |
 | `↓` / `↑` (in the options editor) | Move the list's highlight; the text is not rewritten. With `freeText`, `↑` from the first suggestion goes back to the typed text |
 | `PageDown` / `PageUp` (in the options editor) | Move the highlight a page |
-| `Enter` (in the options editor) | Commit **without moving** — see [`options`](#options) for what is committed |
+| `Enter` (in the options editor) | Commit **without moving** — see [`options`](#options-1) for what is committed |
 | `Tab` / `Shift+Tab` (in the options editor) | Commit, then move |
 | `Escape` (in the options editor) | Cancel — and only that: an enclosing modal `<dialog>` stays open |
 | `Escape` / `Tab` (in a custom `editor`) | Cancel / commit-and-move, bound by the grid unless the editor calls `preventDefault()` |
@@ -2601,9 +2576,9 @@ grid.element.style.setProperty("--avg-header-bg", "#1d7a4f");
 ```
 
 ```css
-/* The same from a stylesheet needs to beat the library's own selector, which is
-   [data-type="render-grid"].avg-grid — two classes' worth of specificity. */
-[data-type="render-grid"].avg-grid { --avg-header-bg: #1d7a4f; }
+/* The same from a stylesheet. The library's own selector has the weight of two classes and comes
+   first in the document, so two of yours win. */
+.my-page .avg-grid { --avg-header-bg: #1d7a4f; }
 ```
 
 Every token falls back to its Persephone `--p-*` equivalent where one exists, then to a neutral
@@ -2629,7 +2604,13 @@ light default — so the grid looks deliberate on a bare HTML page and matches t
 | `--avg-search-match` | — | `--avg-accent`. A matched search word. Its own token because it is the one place the accent lands on *text*. |
 | `--avg-menu-selection-bg` | `--p-selection-bg` | `--avg-accent`. A menu row is *picked*, so it takes the full selection colour, not the tint a checklist wants. |
 | `--avg-menu-selection-text` | `--p-selection-text` | `#ffffff` |
+| `--avg-button-primary-bg` | `--p-selection-bg` | `--avg-accent`. The Apply button of a filter popover. |
+| `--avg-button-primary-text` | `--p-selection-text` | `--avg-bg` |
 | `--avg-cell-padding-x` | — | `4px` |
+
+The [tree gutter](#tree-column--treecolumn) has four more, which nothing defines until you do:
+`--avg-tree-indent`, `--avg-tree-guide`, `--avg-tree-chevron` and `--avg-tree-spinner`. Being undefined,
+they can be set on an ancestor too.
 
 A token whose fallback column says "—" has no `--p-*` counterpart, so it can only be set on the
 element itself — which also means it is derived from the others and usually needs no setting at
@@ -2658,28 +2639,18 @@ else — but its own scrollbar is hidden. What you see and drag at the right and
 two **empty strips**, each holding a single spacer sized to the full content and no cells at all.
 Dragging one moves the viewport.
 
-**Why:** the browser scrolls a viewport on the compositor and tells JavaScript afterwards, so for
-one frame the content has moved and the cells have not. At wheel speed that gap is covered by
-`overscanRow` and nobody sees it. Dragging a scrollbar is different — one frame can travel
-thousands of rows, exposing a viewport that shares nothing with the last, which no amount of
-overscan can cover — and the grid went blank for the length of the drag. Because a strip holds
-nothing, the browser scrolling it exposes nothing; the grid reads the new position and writes the
-viewport's offset and the cells that belong at it **in the same task**, so the two can never be a
-frame apart.
+A drag of the scrollbar can cross thousands of rows in one frame, which no `overscanRow` covers. The strip
+is what the grid can move together with the cells, in one task, so nothing blank is shown.
 
 **What this means for a host:**
 
 - **To scroll the grid from a test or a script, move the strip**, not the viewport — or better,
   call `scrollToRow` / `scrollToCell`, which are unaffected. Writing the viewport's `scrollTop`
   directly still works and still repaints, since it remains a real scroller.
-- **The thumb trails the rows by one frame.** Putting it back forces a layout, and doing that
-  inside the paint measured five times the paint cost at 100,000 rows; it happens on the next
-  frame instead, which no eye can see.
+- **The thumb trails the rows by one frame.**
 - **Space is reserved the way the platform reserves it.** Where scrollbars take room from
   content, the strips take exactly the room the native bar would have; where the platform uses
   overlay scrollbars that take no room, the strips float over the content edge in the same way.
-- `position: sticky` on the pinned bands is untouched by any of this — the viewport is still a
-  scrollport, which is why the offset is written as `scrollTop` rather than as a transform.
 
 ## DOM contract
 
@@ -2701,7 +2672,7 @@ positioned, and their nesting can change.
 | `data-column-key` | The column's `key` |
 | `data-sort="asc" \| "desc"` | A sorted header cell. `aria-sort="ascending" \| "descending"` rides on the **primary** sorted column only; with `multiSort` and 2+ sorted columns, each sorted header holds its position number in an `avg-sort-pos` span |
 | `data-type="group-row"` / `data-type="group-cell"` | The column-group band and its cells (`Column.group`) — overlay divs above the header row, classed `avg-group-cell`, each carrying `data-group` with its label. `aria-hidden`, not pooled, and **no** `data-row` / `data-col`: a group cell stands for a span, not a coordinate |
-| `role` / `aria-*` | The root is `role="grid"` with live `aria-rowcount` / `aria-colcount` and `aria-multiselectable`; header cells `role="columnheader"` + `aria-colindex`; data and footer cells `role="gridcell"` + 1-based `aria-rowindex` / `aria-colindex` (the header is row 1). **`aria-activedescendant`** on the root names the focused cell while it is rendered; that cell, and no other, has an `id`, which changes with every move — do not select by it. There are deliberately **no row elements**, so this is grid semantics with sort state exposed, not a fully conformant ARIA grid — see [capabilities.md](capabilities.md#accessibility--what-conformance-we-claim). |
+| `role` / `aria-*` | The root is `role="grid"` with live `aria-rowcount` / `aria-colcount` and `aria-multiselectable`; header cells `role="columnheader"` + `aria-colindex`; data and footer cells `role="gridcell"` + 1-based `aria-rowindex` / `aria-colindex` (the header is row 1). **`aria-activedescendant`** on the root names the focused cell while it is rendered; that cell, and no other, has an `id`, which changes with every move — do not select by it. There are deliberately **no row elements**, so this is grid semantics with sort state exposed, not a fully conformant ARIA grid — see [capabilities.md](https://github.com/andriy-viyatyk/av-grid/blob/main/docs/capabilities.md#accessibility--what-conformance-we-claim). |
 | `data-resizable` | A header cell |
 | `data-pinned="left" \| "right"` | A pinned column's header cell. On `"right"`, the resize grip moves to the cell's left edge. |
 | `data-type="filter-button"` | The funnel inside a header cell |
@@ -2751,10 +2722,6 @@ These are containers, not cells: put backgrounds, borders and scrollbar styling 
 text-free operator (*is empty* / *is not empty*) is pressed — the input is then read-only and
 empty, and this is the hook to dress that state.
 
-**If you write your own cell renderer returning an element, the stylesheet must position it
-absolutely.** The engine writes `top` and `left`; nothing writes `position`. A cell that lays out
-in flow looks correct at the top of a list and shows an empty band everywhere below.
-
 ### Where a popover mounts — and a grid inside a `<dialog>`
 
 Everything the grid opens *over* itself — the context menu, a header funnel's filter popover, a
@@ -2768,9 +2735,8 @@ grid works the same on an ordinary page and inside a modal dialog.
 The dialog case is the reason the rule is not simply *the body*. `dialog.showModal()` moves the
 dialog into the browser's **top layer** and makes the rest of the document **inert** — not
 hit-testable, and painted beneath the `::backdrop`. A menu on the body under an open modal dialog
-is therefore built correctly and is then invisible and unclickable, with no error to say so. Since
-**2.11.3** the popover follows the grid into the dialog. `examples/16-dialog.html` is a grid inside
-a `showModal()` dialog with a context menu, a submenu and a filter popover.
+is therefore built correctly and is then invisible and unclickable, with no error to say so. So the popover follows the grid into the dialog:
+[`examples/16-dialog.html`](https://github.com/andriy-viyatyk/av-grid/blob/main/examples/16-dialog.html).
 
 Two consequences worth knowing:
 
@@ -2785,9 +2751,6 @@ Two consequences worth knowing:
   the coordinates stop meaning viewport coordinates and `overflow: hidden` starts clipping. This is
   a property of fixed positioning rather than of the grid, and the usual way to meet it is a dialog
   animated open with a transform — animate `opacity`, or drop the transform when the animation ends.
-
-A non-modal dialog (`dialog.show()`) matches the same rule. Nothing is inert there, so the popover
-would have worked from either parent.
 
 ### Rows pinned to the bottom — `footerRows`
 
@@ -2847,18 +2810,14 @@ The grid **parents it and nothing else** — never inspected, cleared, restyled 
 evict every cell around it, because it is an overlay rather than a pooled cell. `destroy()` takes
 it out of the DOM and leaves it intact, so it can be mounted somewhere else.
 
-**Unlike a cell renderer, this one the library positions** — a full-width band at the bottom of the
-content:
+The library positions it, as a full-width band at the bottom of the content:
 
 ```css
 .avg-grid .avg-extra { position: absolute; left: 0; right: 0; bottom: 0; }
 ```
 
-There the engine writes `top` and `left` and the host only has to add `position`; here nothing
-writes anything, so an unpositioned element would lay out in flow among absolutely positioned cells
-and land at the top-left *behind* them — invisible and still hoverable. One more class overrides
-it, and no colour, size or padding is set, because only the host knows what the grid's background
-is:
+One more class overrides it, and no colour, size or padding is set, because only the host knows what
+the grid's background is. Keep it positioned: in normal flow it lands at the top left, behind the cells.
 
 ```css
 .avg-grid .avg-extra.my-chip { left: 4px; right: auto; }
@@ -2876,28 +2835,17 @@ Two things to know rather than work around:
 
 ## Driving the grid from an agent
 
-If you are testing av-grid through Persephone's MCP browser tools, read this before you conclude
-anything from a click. It has already cost one port a day: three of the four bugs it reported were
-the harness, not the grid.
+A test that sends events from JavaScript, or a tool that does it for you, can see bugs that are not
+there. Read this before you conclude anything from a click that did nothing.
 
-### The one thing to know
+- **The grid resolves pointer gestures on `pointerdown`** — focus, range drags, the boolean checkbox —
+  because a repaint between the press and the click replaces the element under the pointer. A lone
+  `element.click()` reaches none of that.
+- **A synthetic key cannot drive the clipboard.** `Ctrl+C` works through the browser's own `copy` event,
+  which only trusted input produces. `keydown` arrives, no `copy` follows, nothing is written.
 
-**`browser_click` and `browser_press_key` dispatch synthetic events.** A `browser_click` fires a
-bare `click` — no `pointerdown`, no `mousedown`. A `browser_press_key` fires a `keydown` with
-`isTrusted: false`. Two consequences, and both look exactly like a grid bug:
-
-- **The grid resolves pointer gestures on `pointerdown`** — focus, cell focus, range drags, the
-  boolean checkbox — because a repaint between the press and the click replaces the element the
-  press landed on (see the third invariant in `CLAUDE.md`). A lone synthetic `click` reaches none
-  of that, so the grid looks like it ignored the click and left `document.activeElement` on
-  `<body>`.
-- **A synthetic key cannot drive the clipboard.** `Ctrl+C` works through the browser's own `copy`
-  event, which only trusted input produces — on every browser, in every frame. `keydown` arrives,
-  no `copy` follows, nothing is written. This is not evidence of anything about your environment.
-
-An MCP-driven page usually does not have OS focus either, so `document.hasFocus()` is `false` and
-some browsers decline clipboard work on that basis alone. Log both `e.isTrusted` and
-`document.hasFocus()` before you believe a clipboard result.
+Log `e.isTrusted` and `document.hasFocus()` before you believe a result. Trusted input, such as a browser
+driver sends, has neither problem.
 
 ### Prefer the API
 
@@ -2910,7 +2858,8 @@ grid.selectRange(10, 2, 40, 5);         // a range, as after a drag
 grid.startEdit(10, 2);                  // open the editor
 await grid.copySelection("copy");       // the clipboard, through navigator.clipboard
 grid.setSearchString("ada");
-grid.setFilters([...]); grid.setSort({ key: "score", direction: "desc" });
+grid.setFilters([{ columnKey: "status", value: ["open"] }]);
+grid.setSort({ key: "score", direction: "desc" });
 
 grid.getState();                        // columns, viewport, focus, counts — JSON-serializable
 grid.getFocus(); grid.getSelection(); grid.getSelectionText();
@@ -2921,8 +2870,8 @@ first whenever a selector finds no cells.
 
 ### When you do need a real gesture
 
-Synthesise the whole pointer sequence in `browser_evaluate`. `clientX` / `clientY` must be real
-screen coordinates — the grid hit-tests the point for sticky bands and for drags:
+Send the whole pointer sequence. `clientX` / `clientY` must be real
+viewport coordinates — the grid hit-tests the point for sticky bands and for drags:
 
 ```js
 const cell = document.querySelector('[data-type="data-cell"][data-row="3"][data-col="2"]');
@@ -2956,13 +2905,8 @@ Cells are addressed by the [DOM contract](#dom-contract) above:
 virtualized, so row 99,000 has no element until you scroll to it. `data-row` on a data cell is the
 data row index, not the grid row.
 
-Screenshots beat accessibility snapshots here: cells are `div`s with no roles, so a snapshot shows
-a flat list of strings and hides every layout bug. Take a screenshot and look at it.
-
-### Iterating on a board
-
-Boards do not auto-reload. After editing the grid's source: `npm run build:board`, then
-`board_refresh { pageId }`. After editing only the board's own files, `board_refresh` alone.
+An accessibility snapshot shows the cells as a flat list, because there are no row elements, and it hides
+every layout bug. Take a screenshot and look at it.
 
 ---
 
@@ -3042,7 +2986,8 @@ host.append(list.element);
 ```
 
 ```ts
-interface VirtualListItem { value: VirtualListValue; label?: string; disabled?: boolean }
+type VirtualListValue = string | number;
+interface VirtualListItem { value: VirtualListValue; label?: string; disabled?: boolean; count?: number }
 
 interface VirtualListOptions {
     items?: VirtualListItem[];
@@ -3053,8 +2998,7 @@ interface VirtualListOptions {
     selectAll?: boolean;         // defaults to `multiple`
     selectAllLabel?: string;
     emptyLabel?: string;
-    rowHeight?: number;
-    headerHeight?: number;       // default: rowHeight
+    rowHeight?: number;          // default 24
     overscanRow?: number;        // default 4
     className?: string;
     onChange?: (values: VirtualListValue[], items: VirtualListItem[]) => void;
@@ -3069,8 +3013,8 @@ Methods: `setItems`, `getItems`, `getVisibleItems`, `setSelected`, `getSelected`
 `activeIndex` and `listId` getters.
 
 `moveActive(move)` moves the highlight the way the list's own arrow keys do, for a caller whose
-keys arrive elsewhere: a number of rows, `"first"` / `"last"`, or `"pageUp"` / `"pageDown"`,
-clamped to the visible rows and scrolled into view; from no highlight (`setActiveIndex(-1)`) any
+keys arrive elsewhere: a `VirtualListMove`, which is a number of rows, `"first"`, `"last"`, `"pageUp"` or
+`"pageDown"`, clamped to the visible rows and scrolled into view; from no highlight (`setActiveIndex(-1)`) any
 move lands on a row. The list is an ARIA listbox: its body carries `role="listbox"` and the id
 `listId`, each row `role="option"` and the id `optionId(index)`, with `aria-selected` in a
 **single-pick** list (`multiple: false`) and `aria-checked` in a checklist. `aria-activedescendant` is on
@@ -3094,7 +3038,7 @@ const picked = await showMenu({
     anchor: { x: e.clientX, y: e.clientY },
     items: [
         { label: "Copy", hotKey: "(Ctrl+C)", onClick: () => grid.copySelection() },
-        { label: "More", items: [{ label: "As JSON", onClick: () => … }] },
+        { label: "More", items: [{ label: "As JSON", onClick: () => grid.copySelection("copyAsJson") }] },
     ],
 });
 ```
@@ -3119,10 +3063,24 @@ interface MenuOptions {
 
 ### The rest
 
-`showFilterPopover`, `OptionsFilterContent`, `FilterBar`, `createButton`, `createIconButton`,
-`createCellInput`, `createCellSelect`, `createDefaultEditor`, `SELECT_COLUMN_KEY`,
-`createSelectColumn` are all exported for hosts assembling their own filter or editor UI out of
-the grid's own parts.
+Exported for hosts that assemble their own filter or editor UI out of the grid's parts, or draw the grid's
+menu elsewhere. Each has its description in the type declarations.
+
+| | |
+|---|---|
+| Filter bodies | `OptionsFilterContent`, `TextFilterContent`, `CustomFilterContent` with their `…Options` types, and `OPTIONS_FILTER_MIN_WIDTH`, `TEXT_FILTER_MIN_WIDTH`. `showFilterPopover(model, columnKey, options?)` puts one in a popover |
+| Text filter operators | `TEXT_FILTER_OPS` (all five), `DEFAULT_TEXT_FILTER_OPS`, `textFilterOpLabel(op)` |
+| Filter chips | `FilterBar`, `describeFilter(model, filter)`, `optionsFilterValues(filter, maxCharCount)` |
+| Context menu | `gridContextMenuEvent(…)`, `gridContextMenuItems(…)`, `showGridContextMenu(…)`: what a right-click does, in three steps |
+| Editors | `createDefaultEditor(ctx)`, which is `createCellSelect(ctx)` for a column with `options` and `createCellInput(ctx)` otherwise |
+| Checkbox column | `SELECT_COLUMN_KEY`, `createSelectColumn(model)` |
+| Buttons | `createButton`, `createIconButton` |
+| Host adapters | `CALLBACK_OPTION_KEYS`, `PAINT_PATH_CALLBACK_KEYS`: which options can be a stable proxy. See [react-api.md](react-api.md#which-props-are-callbacks) |
+
+**The models** behind `grid.model` are exported as classes and types: `AVGridModel`, `AVGridData`,
+`AVGridEvents`, `ColumnsModel`, `RowsModel`, `FiltersModel`, `SortColumnModel`, `FocusModel`,
+`SelectedModel`, `EditingModel`, `CopyPasteModel` and `StructureModel`. They are for a host that has to
+reach past the methods above; their members are described in the type declarations alone.
 
 ---
 
@@ -3142,6 +3100,7 @@ should not have to reimplement them.
 | `defaultValidate(column, row, value)` | The coercion applied when a column has no `validate`. |
 | `gridBoolean(v)` / `falseString(v)` | The grid's truthiness for boolean columns. |
 | `highlightText(text, searchString)` | Escape `text` and wrap each search word in `<span class="avg-search-match">`. For text outside the grid — a summary line, a panel. **Inside a cell use `CellContext.highlight`**, which already holds the grid's search and honours `highlightSearch: false`. |
+| `defaultFilterOptions(rows, columns, filters, columnKey, search?, searchString?, filterColumns?, withCounts?)` | The checklist's options: the values of `columnKey` in the rows that pass the *other* filters and the search. `withCounts` adds the number of rows to each. |
 | `searchWords(searchString)` | How the grid splits a search: lowercased, on any whitespace, empties dropped. |
 | `detectColumnWidth(rows, key, headerName, options?)` | The width one column would be given, in pixels. `rows` are the raw rows, `key` the property read from each, `headerName` the label measured alongside them. `options`: `{ charWidth = 8, padding = 20, minWidth = 60, maxWidth = 300, sampleSize = 100 }`. |
 | `detectColumnWidths(rows, keys, options?)` | The same for several keys at once, returning `{ [key]: width }`. Each key is its own header label. |
@@ -3149,39 +3108,29 @@ should not have to reimplement them.
 | `validateFilters(filters, columns, held?)` | The normalization `setFilters()` applies. `held` is the filters whose columns may be missing. |
 | `recordsToCsv` / `csvToRecords` | Dependency-free CSV/TSV, Excel-compatible. |
 | `injectStyles(document?)` / `avGridCss` / `AVGRID_STYLE_ID` | The stylesheet, if you would rather place it yourself. |
+| `defaultGridColumnWidth` | 140: the width of a column with nothing to measure. The engine's own `defaultColumnWidth` is 120. |
 | `Observable` / `Model` / `Subscription` / `AsyncRef` | The framework-free primitives the models are built on. |
 
 ---
 
 ## The engine
 
-The virtualization engine under the grid is its own package, **`av-render-grid`** — `RenderGrid`,
-`RenderGridModel`, `CellPool`, `MeasuredRowGrid`, the geometry helpers and the `Observable` /
-`Model` / `AsyncRef` primitives. It is released with av-grid at the same version, and av-grid
-re-exports all of it unchanged, so this keeps working:
+The virtualization engine under the grid is its own package, **`av-render-grid`**, released with av-grid at
+the same version. av-grid re-exports it, so `import { RenderGrid, MeasuredRowGrid } from "av-grid"` works. A
+host that needs only the engine (a virtualized list, a dropdown, a log view) depends on `av-render-grid`
+instead, about a sixth of the size. An app that uses both gets one engine.
 
-```js
-import { RenderGrid, MeasuredRowGrid } from "av-grid";
-```
-
-A host that needs **only** the engine (a virtualized list, a dropdown, a log view) can depend on
-`av-render-grid` instead, and vendor its one file: `dist/render-grid.js` is 47 KB against the
-grid's 291 KB. An app that installs both gets one engine, shared.
-
-**Its full reference is [`packages/render-grid/docs/api.md`](../packages/render-grid/docs/api.md)**
-(raw, for an agent: `https://raw.githubusercontent.com/andriy-viyatyk/av-grid/main/packages/render-grid/docs/api.md`): constructing a `RenderGrid`, the cell-resolution order every
-renderer must follow, reuse keys, `keepCellsAttached`, surviving a host that moves the grid,
-`scrollToRowAfterPaint`, shell layout after construction, `MeasuredRowGrid`,
-`RerenderInfo.fromRow`, and the cell lifecycle hooks.
+**Its reference is
+[`packages/render-grid/docs/api.md`](https://github.com/andriy-viyatyk/av-grid/blob/main/packages/render-grid/docs/api.md)**
+(raw, for an agent: `https://raw.githubusercontent.com/andriy-viyatyk/av-grid/main/packages/render-grid/docs/api.md`).
 
 ---
-
 
 ## Errors and warnings
 
 **`AVGridError`** is thrown — synchronously, from `create()` or the setter — for input the grid
 cannot use at all: a container that does not resolve, `rows` that is not an array, a column with
-no `key`, a sort naming a column that does not exist. The message names the option, says what was
+no `key`, a sort or a filter naming a column that does not exist. The message names the option, says what was
 wrong, and lists what was available. When it was an option that was refused, `error.option` is its name:
 
 ```
@@ -3189,9 +3138,9 @@ AVGridError: columns[2] has no `key`. Every column needs one: { key: "name", nam
 ```
 
 **`console.warn`** is used where the grid can carry on: a *stored* filter naming a column that does
-not exist (one you pass throws, see [A filter](#a-filter)), a `setOptions({ filterBar: true })` on a grid created without one, an `options`
-provider that rejects, and any mutating call on a destroyed grid (once per grid, not once per
-call).
+not exist, a row key that repeats, a `setOptions({ filterBar: true })` on a grid created without one, an
+`options` or `onGetOptions` that fails, a `label` or `filterLabel` that throws, and any mutating call on a
+destroyed grid (once per grid, not once per call).
 
 Both are deliberate. The grid is written for an agent, and an agent's debugging loop is expensive:
 a silent no-op costs far more than a loud message.
@@ -3200,12 +3149,10 @@ a silent no-op costs far more than a loud message.
 
 ## Performance notes
 
-The measured numbers, and the history behind them, are in
-[`../tasks/benchmark-results.md`](../tasks/benchmark-results.md). What matters when *using* the
-grid:
+Measured numbers are in
+[`benchmark-results.md`](https://github.com/andriy-viyatyk/av-grid/blob/main/tasks/benchmark-results.md).
+What matters when *using* the grid:
 
-- **The host needs a definite height.** This is the single commonest reason a grid renders blank.
-  `getState().viewport.width === 0` says so.
 - **Row keys should be cheap and stable.** `getRowKey` is called a lot. A property read is ideal;
   a `JSON.stringify` is not.
 - **`formatValue` sits inside the row loop** for search and filtering. A full-text search over
@@ -3219,3 +3166,13 @@ grid:
   `setCellValue()`.
 - **`rows` is not copied.** The grid reads the array you gave it and writes edits into the row
   objects; hand it a fresh array through `setRows()` rather than mutating its length.
+
+## Limits
+
+- **No undo.** The grid keeps no history; [`onDataChange`](#saving-what-changed--ondatachange) has what a
+  host needs to keep one.
+- **Rows of one height.** Rows measured from their content are the engine's
+  [`MeasuredRowGrid`](#the-engine), a list without the grid around it.
+- **About 1.39 million rows at 24 px.** Chromium cuts an element off at 33,554,428 px, so the rows after
+  that cannot be scrolled to.
+- **Not supported:** shadow roots and right-to-left pages.

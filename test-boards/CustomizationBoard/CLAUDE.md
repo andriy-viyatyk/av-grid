@@ -26,7 +26,7 @@ npm run build:board          # from C:\projects\av-grid — bundles src/ into th
 ```
 
 Then open the board in Persephone. After editing board files, apply the changes with
-`board_refresh { pageId }` — boards do not auto-reload. After editing `src/`, run
+`pages[id].editor.reload()` — boards do not auto-reload. After editing `src/`, run
 `npm run build:board` first. `lib/` is a **build artifact and is gitignored**.
 
 ## Drive it as an agent
@@ -70,13 +70,12 @@ applied by an earlier experiment pollutes the row-count claims (`createGrid()` r
 - **The class hooks** — that `cellClass` (functional and constant-string), `headerClass` and
   `rowClass` reach the DOM at the granularity documented, and that `rowClass` lands on **every
   cell of the row**, because there is no row element. Their rules in `style.css` are written
-  `.grid-host .x`: the grid injects its stylesheet during `create()`, so it lands after this
-  board's and a bare `.p-critical` loses the specificity tie to `.avg-data-cell`.
+  `.grid-host .x`: the library's is `.avg-grid .avg-data-cell`, which a bare `.p-critical` loses to.
 - **A class that goes away** — the pool trap, and the reason this board exists. Cells are
   recycled and come back dirty, so a class whose hook is removed has to be *gone* on the next
   paint. The check reads `10/60/1 → 0/0/0 → 10/60/1` — marked, stripped by `setOptions`,
   restored. It leaves the hooks back on; a script that stops halfway leaves the grid unstyled,
-  and `board_refresh` puts it back.
+  and a reload of the board puts it back.
 - **`sortValue`** — that the order is the projection's (`critical` first ascending, `low` first
   descending) and that the projection is read **once per row**: `2000 calls for 2000 rows`, not
   the ~22,000 an `Array.sort` comparator would make of it.
@@ -125,5 +124,5 @@ applied by an earlier experiment pollutes the row-count claims (`createGrid()` r
 
 ## Reference
 
-Persephone board API (`persephone.*`, the `--p-*` theme contract, `browser_*` testing):
-`read_guide("boards")`.
+Persephone board API (`persephone.*`, the `--p-*` theme contract, testing):
+`persephone://guides/boards`.

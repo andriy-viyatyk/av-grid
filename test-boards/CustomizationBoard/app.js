@@ -9,7 +9,7 @@
  * The hooks: `cellClass`, `headerClass`, `rowClass`, `editor`, `column.filter`, `copyValue`,
  * `sortValue`.
  *
- * Everything is on `window.custom`, so a session runs through browser_evaluate with no clicking.
+ * Everything is on `window.custom`, so a session runs through `editor.evaluate()` with no clicking.
  */
 
 import { AVGrid } from "./lib/av-grid.js";

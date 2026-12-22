@@ -1,13 +1,14 @@
 # av-grid — Implementation Plan 20: phase 24
 
-**Phases 1–23 have shipped, through 2.12.1 (2026-09-24).** This plan holds the standing rules and
-the open questions, and is where the next task is written. **Before starting anything, read the
-decision logs in `plan-done-01.md` … `plan-done-19.md`** — every one of them still applies.
+Tasks 66–77 have shipped, through 2.15.1. Tasks 78–85 go out together as 2.16.0. This plan holds the
+standing rules and the open questions, and is where the next task is written. What was decided before and
+still binds is in [`docs/decisions.md`](../docs/decisions.md): read its section before you start.
 
 ## Ground rules (standing, carried forward)
 
-- Everything is additive; ships as a **minor** version per [`docs/releasing.md`](../docs/releasing.md)
-  — unless a phase holds only a defect fix with no new surface, which ships as a **patch**.
+- Everything is additive; the version follows [`docs/releasing.md`](../docs/releasing.md). What a consumer may
+  notice goes into [`CHANGELOG.md`](../CHANGELOG.md) with the change, and a decision that binds later work into
+  [`docs/decisions.md`](../docs/decisions.md).
 - The core stays dependency-free; every new option reaches the React wrapper through lane 3 (or
   lane 2 for a callback) — verify by test.
 - Design the API before implementing it; measure, don't assume (benchmark row per render-path
@@ -31,13 +32,15 @@ decision logs in `plan-done-01.md` … `plan-done-19.md`** — every one of them
 | 74 | Public subscription to popover open/close transitions | ✅ Done |
 | 75 | A grid created in a host that is not displayed fills the host once it is shown, instead of keeping the 400px fallback for good | ✅ Done |
 | 76 | The first click on an element returned by `render`, in a row that is not selected yet, reaches `onCellClick`: a repaint keeps an equal render node instead of replacing it | ✅ Done |
-| 77 | The engine as its own package, `av-render-grid`, built and published from this repo; `av-grid` depends on it | ✅ Implemented — not yet released (next: `npm version minor` → 2.15.0; the engine's first publish is manual, see `docs/releasing.md`) |
-| 78 | Code review 2026-12-22, step 1: stop the data loss. Eleven defect fixes in pasting, cutting, editing, stored filters, row keys and column changes | ✅ Implemented — not yet released (a patch: 2.15.2) |
-| 79 | Code review 2026-12-22, step 2: writes go to the right cell. An edit session addressed by key, one batch for every multi-cell write, and a clear end for the held row order | ✅ Implemented — not yet released |
-| 80 | Code review 2026-12-22, step 3: clipboard and values. One module for what a value is, one table for what is on the clipboard, and a copy between grids that keeps the values | ✅ Implemented — not yet released |
-| 81 | Code review 2026-12-22, step 4: options, focus and layout. One table for what every option is, a focus that is found by its key and scrolls only for the user, and columns that cannot disappear | ✅ Implemented — not yet released (a **minor**: `setOptions()` refuses what it used to ignore) |
-| 82 | Code review 2026-12-22, step 6: performance. The row layout is kept between frames, and a column change filters and sorts only when it is about the rows | ✅ Implemented — not yet released (a minor: the engine's `LengthFunc` is new) |
-| 83 | Code review 2026-12-22, step 8: keyboard, IME and accessibility. Tab leaves the grid, an input method keeps its keys, the focused cell is announced; and the open low bugs | ✅ Implemented — not yet released (a **minor**: `tabWraps`, `provisional`, `MeasuredRowGrid.invalidate()`; Tab in the last cell behaves differently) |
+| 77 | The engine as its own package, `av-render-grid`, built and published from this repo; `av-grid` depends on it | ✅ Done (2.15.0) |
+| 78 | Code review 2026-12-22, step 1: stop the data loss. Eleven defect fixes in pasting, cutting, editing, stored filters, row keys and column changes | ✅ Implemented — for 2.16.0 |
+| 79 | Code review 2026-12-22, step 2: writes go to the right cell. An edit session addressed by key, one batch for every multi-cell write, and a clear end for the held row order | ✅ Implemented — for 2.16.0 |
+| 80 | Code review 2026-12-22, step 3: clipboard and values. One module for what a value is, one table for what is on the clipboard, and a copy between grids that keeps the values | ✅ Implemented — for 2.16.0 |
+| 81 | Code review 2026-12-22, step 4: options, focus and layout. One table for what every option is, a focus that is found by its key and scrolls only for the user, and columns that cannot disappear | ✅ Implemented — for 2.16.0 |
+| 82 | Code review 2026-12-22, step 6: performance. The row layout is kept between frames, and a column change filters and sorts only when it is about the rows | ✅ Implemented — for 2.16.0 |
+| 83 | Code review 2026-12-22, step 8: keyboard, IME and accessibility. Tab leaves the grid, an input method keeps its keys, the focused cell is announced; and the open low bugs | ✅ Implemented — for 2.16.0 |
+| 84 | Code review 2026-12-22, step 7: the API for consumers. `onDataChange`, the column layout as data, access by key, `getCellAt`, `menuIcons`, `followTail`, and a filter that outlives its column | ✅ Implemented — for 2.16.0 |
+| 85 | Code review 2026-12-22, step 5: documents and package. Every document against the code, a changelog, the decisions in one place, `applyCellStyle`, and types that resolve in Node | ✅ Implemented — for 2.16.0 |
 
 ## Task 77 — the engine as its own package
 
@@ -499,6 +502,39 @@ device pixel ratio of 1 and 1.25:
 **Noticed, not done here:** `setSort(getSort())` throws when the sorted column is gone, as `setFilters` did;
 the bar does not redraw a chip when the columns change, only when the filters do.
 
+## Task 85 — documents and package (code review, step 5)
+
+**From the review of 2026-12-22, roadmap item 5**, the last one: the documents, the package, AVG-B42, and the
+sort that step 7 left.
+
+| Part | What it is now |
+|---|---|
+| `docs/api.md` | An index with one line per section. Corrected against the code, and every public name is in it |
+| `docs/react-api.md`, the engine's README and `docs/api.md` | The same. The engine's page has tables of its options and members, which it did not have |
+| `CHANGELOG.md` (new) | 2.16.0, with every behavior a consumer may notice without changing code |
+| `docs/decisions.md`, `docs/history.md` (new) | What still binds from 19 decision logs, one line each with the reason; and which plan belongs to which phase. `CLAUDE.md` is a page now instead of 35,000 characters |
+| `src/docs.test.ts` (new) | Every link of the documents leads somewhere, also from inside the package, and every export, option, column field, method and token is in the reference |
+| `applyCellStyle` (engine) | Exported, and in every example. It writes `position` too, once per element, so a cell needs no stylesheet to be in its place |
+| `scripts/node-types.mjs` (new) | The types resolve with `node16` and `nodenext`, from `import` and `require`. They were missing without a word there. `tests/types/node16/` checks it in the build |
+| The packages | `av-grid` ships its two references and the changelog, and says that only the stylesheet has side effects. `package.json` can be imported from both |
+| `SortColumnModel`, `validateSort` | `setSort(getSort())` is accepted when the sorted column is gone, in either direction and as one level of several |
+| The tree gutter | `--avg-tree-indent`, a documented token, had no effect: the default width was written inline over it |
+
+**New public surface:** `applyCellStyle` from both packages, the type `VirtualListMove` from
+av-grid, and the entries of the exports maps above.
+
+**What was wrong in the documents**, the ones that cost a reader the most: the first example of the engine
+drew its cells on top of each other. `scrollToRowAfterPaint` was shown with a `grid.data` that does not exist.
+A page rule was said to come before the grid's stylesheet; it comes after, so two classes are enough. A host
+without a height was said to give a grid of one pixel, and gives 400. `--avg-*` was said to work on an
+ancestor. A date in the value of a custom filter was said to come back as a `Date`. The table of the focus
+methods was cut in two.
+
+**Verified:** typecheck, the full suite, the build and its type tests. The packed packages in a project of their
+own: `import` and `require` in Node, a Vite build (one engine, the stylesheet kept), the types under
+`bundler`, `node16` and `nodenext`. In headless Edge: all seventeen examples, the first example of each README,
+and the JavaScript blocks of the three references, run one by one.
+
 ## Decision log
 
 | Decision | Why | Cost / notes |
@@ -547,56 +583,6 @@ the bar does not redraw a chip when the columns change, only when the filters do
 | 78.4 — `setColumns` with equal columns is applied but not reported | Not reported ends the echo loop. Returning early would have dropped a column changed in place and passed again, which hosts do | — |
 | 78.5 — stored filters are version `"2"`: a `Date` carries `valueType: "date"` | The stored text alone cannot say whether it was a `Date`. Version `"1"` is read once with the column's rows as the guide, and dropped with a warning when there are none | `reviveFilters` keeps guessing for hosts that serialize filters themselves |
 | 78.6 — `setOptions({ columns, rows })` puts the new rows in place before the new columns | The columns are checked, measured, searched and sorted by against their own rows, and `onVisibleRowsChange` fires once instead of twice | — |
-
-## Open questions carried forward
-
-1. **`--avg-control-h` and `--avg-radius` as tokens?** Raised by a consumer on 2026-09-03 and not
-   committed — recorded so it is not lost. The filter popovers' input, search box, chips and
-   buttons all carry class hooks (`.avg-text-filter-input`, `.avg-list-search`,
-   `.avg-text-filter-op`, `.avg-button`), so a host can already restyle them; what it cannot do
-   is restyle them *through tokens*, because the control padding and the 4px radius are literals
-   in the stylesheet. A host whose own controls are 32px tall with an 8px radius therefore
-   overrides rules rather than values — an override that breaks quietly the next time the library
-   restyles its own controls. Two tokens would turn that block into two assignments. Against it:
-   the stylesheet's structural values are deliberately not all tokenized, and every token is
-   public surface forever.
-2. **Should `textFilterOps` have a grid-level default?** Deliberately not in task 54 — a host that
-   wants the chips everywhere sets the field while building columns. Worth revisiting only if a
-   consumer asks with a case where that is not possible.
-3. **`textFilterLabels` — the host's words on the popover's operator chips.** `filterLabel`
-   (task 55) covers the bar chip only. A localized popover would need a map of op → label; not
-   asked for yet.
-4. **Should a runtime setter be able to *degrade* instead of throw?** Raised by a consumer on
-   2026-09-07 with the task 57 report: the host had saved the hidden column in *its own* browser
-   storage, so the throw came back on every reload and a regular user had no way out short of
-   clearing site data in dev tools. `plan-done-01.md` decision 15 draws the line today: host input
-   throws (a typo in `setFilters` is a bug the author can fix), *stored* input — `persistFilters` —
-   is validated one filter at a time and dropped with a warning. That leniency is **not in play
-   here**: the host keeps the grid state in its own storage and never uses `persistFilters`, so
-   the state arrives as ordinary setter input and nothing on the library's restore path is
-   involved. The only lever the library has is what a setter does with input it cannot use.
-   Task 57 removes this particular cause; the question is whether the class of failure should
-   stay reachable. If
-   it is taken up, the shape most in keeping with the library: `create()` stays strict; the
-   runtime setters and `setOptions` gain an opt-in, e.g. `onError: (error: AVGridError) => void`
-   — when set, a setter that would throw calls it, drops the offending entries (a filter or a sort
-   level naming an unknown column) the way the stored-filter restore does, warns, and keeps the
-   grid standing; when unset, nothing changes. The React wrapper would surface it as a prop on
-   lane 2. Not committed — ask before adding.
-   *Task 81:* the React wrapper degrades now, on updates. The setters of the class still throw.
-5. **A tree *row engine* in the library?** Raised with task 59 (2026-09-08) and deliberately left
-   out of it. Task 59 draws the tree; the host derives the visible rows from its own `expanded`
-   state, which keeps *"the host owns the row set"* intact. Lifting the engine — hierarchical input
-   (`children` or a parent key), an owned `expanded` map, `expandAll` / `collapseAll`, sort within
-   siblings, ancestor-retaining filters — would be a phase of its own and would have to decide
-   tree-aware sort and filter semantics for every consumer. Persephone's `TreeModel` is the
-   reference if it is taken up. The signal to take it up: a second consumer writing the same
-   thirty lines. Not committed — ask before adding.
-6. **A `title` hook on data cells?** Raised with task 61 (2026-09-11). Nothing in the public surface
-   sets a native tooltip on a data cell — `cellClass` / `onCellClass` give classes, `render` gives
-   contents — so a host that wants one has no way to ask. If added, it lands on the same line as
-   task 61's `removeAttribute("title")` and the fix becomes *set or remove*, exactly as the header
-   does it. Not asked for — ask before adding.
 | 79.1 — a removed row or column ends its open edit; what was typed goes to `onInvalidEdit` with a `reason`. Nothing typed, nothing reported | The review's D1. The text is the user's and exists nowhere else, so a host must be able to show it; an untouched editor has nothing to lose. The index of what was removed is `-1` | `deleteRows` / `deleteColumns` no longer cancel every open edit silently: an editor on another row stays open unless the call moves the focus |
 | 79.2 — a cell that is only *hidden* (search, filter, `hidden`) takes the value; a column that became `readonly` does not | Hidden is the same case as scrolled out of view, which always committed. A read-only column is the same as `editable: false`, which always cancelled | — |
 | 79.3 — an editor follows its row to another position, with the focus and the caret | With the row known by key, closing it on every live update would commit half-typed text each time. Moving a focused input in the document blurs it, so the blur is stopped at the editor's element until the paint is over | A custom editor sees a second `focus` event, never the `blur` |
@@ -669,3 +655,59 @@ the bar does not redraw a chip when the columns change, only when the filters do
 | 84.17 — the chip of a column that is gone opens the checklist or the text filter; for a definition of the column's own it opens nothing | The held filter says all that the built-in bodies need | The console says why |
 | 84.18 — `followTail` moves the view in the recompute | Scrolled after the paint, the new rows are on screen a frame late, and a list that grows every frame never catches up | A few lines in `RenderGridModel`, one comparison per recompute for every other grid |
 | 84.19 — any scroll away ends it, by a pixel; the end starts it, whoever scrolls there | A threshold pulls back a user who moves slowly. Rows arrive more often than the threshold is crossed | The last row is cut at its estimated height for the 50 ms it is being measured, or there would be two ends |
+| 85.1 — `applyCellStyle` writes `position: absolute` with the first `left` of an element, and not on every call | An engine without a stylesheet has to place a cell by itself. In a function of its own: as a branch in the hot one it made a full repaint 10 to 20 % slower, measured | A renderer that gives a cell another position keeps it |
+| 85.2 — a changelog in the repository, although releases had generated notes only | The notes list commits. What a consumer has to look at when upgrading is something else, and an agent reads it in `node_modules` | The release workflow is as it was |
+| 85.3 — the decision logs stay where they are, and one page has what binds | Nobody reads 690,000 characters before a task, so the rule to do it was not followed | A new decision that binds goes on that page |
+| 85.4 — a sort of a column that is gone is accepted while the grid has it. The options hold the sort now, as they hold the filters | The rule for filters, and one place to ask what is held | — |
+| 85.5 — the declarations are completed after `tsc`, not written with extensions in the source | The sources are bundled and need none. A `.d.cts` has to be made anyway | 58 and 14 more files in the packages |
+| 85.6 — links from a shipped page to a file that is not shipped are URLs | They are dead in `node_modules` otherwise | Checked by `src/docs.test.ts` |
+
+## Open questions carried forward
+
+1. **`--avg-control-h` and `--avg-radius` as tokens?** Raised by a consumer on 2026-09-03 and not
+   committed — recorded so it is not lost. The filter popovers' input, search box, chips and
+   buttons all carry class hooks (`.avg-text-filter-input`, `.avg-list-search`,
+   `.avg-text-filter-op`, `.avg-button`), so a host can already restyle them; what it cannot do
+   is restyle them *through tokens*, because the control padding and the 4px radius are literals
+   in the stylesheet. A host whose own controls are 32px tall with an 8px radius therefore
+   overrides rules rather than values — an override that breaks quietly the next time the library
+   restyles its own controls. Two tokens would turn that block into two assignments. Against it:
+   the stylesheet's structural values are deliberately not all tokenized, and every token is
+   public surface forever.
+2. **Should `textFilterOps` have a grid-level default?** Deliberately not in task 54 — a host that
+   wants the chips everywhere sets the field while building columns. Worth revisiting only if a
+   consumer asks with a case where that is not possible.
+3. **`textFilterLabels` — the host's words on the popover's operator chips.** `filterLabel`
+   (task 55) covers the bar chip only. A localized popover would need a map of op → label; not
+   asked for yet.
+4. **Should a runtime setter be able to *degrade* instead of throw?** Raised by a consumer on
+   2026-09-07 with the task 57 report: the host had saved the hidden column in *its own* browser
+   storage, so the throw came back on every reload and a regular user had no way out short of
+   clearing site data in dev tools. `plan-done-01.md` decision 15 draws the line today: host input
+   throws (a typo in `setFilters` is a bug the author can fix), *stored* input — `persistFilters` —
+   is validated one filter at a time and dropped with a warning. That leniency is **not in play
+   here**: the host keeps the grid state in its own storage and never uses `persistFilters`, so
+   the state arrives as ordinary setter input and nothing on the library's restore path is
+   involved. The only lever the library has is what a setter does with input it cannot use.
+   Task 57 removes this particular cause; the question is whether the class of failure should
+   stay reachable. If
+   it is taken up, the shape most in keeping with the library: `create()` stays strict; the
+   runtime setters and `setOptions` gain an opt-in, e.g. `onError: (error: AVGridError) => void`
+   — when set, a setter that would throw calls it, drops the offending entries (a filter or a sort
+   level naming an unknown column) the way the stored-filter restore does, warns, and keeps the
+   grid standing; when unset, nothing changes. The React wrapper would surface it as a prop on
+   lane 2. Not committed — ask before adding.
+   *Task 81:* the React wrapper degrades now, on updates. The setters of the class still throw.
+5. **A tree *row engine* in the library?** Raised with task 59 (2026-09-08) and deliberately left
+   out of it. Task 59 draws the tree; the host derives the visible rows from its own `expanded`
+   state, which keeps *"the host owns the row set"* intact. Lifting the engine — hierarchical input
+   (`children` or a parent key), an owned `expanded` map, `expandAll` / `collapseAll`, sort within
+   siblings, ancestor-retaining filters — would be a phase of its own and would have to decide
+   tree-aware sort and filter semantics for every consumer. Persephone's `TreeModel` is the
+   reference if it is taken up. The signal to take it up: a second consumer writing the same
+   thirty lines. Not committed — ask before adding.
+6. **A `title` hook on data cells?** Raised with task 61 (2026-09-11). Nothing in the public surface
+   sets a native tooltip on a data cell — `cellClass` / `onCellClass` give classes, `render` gives
+   contents — so a host that wants one has no way to ask. If added, it lands on the same line as
+   task 61's `removeAttribute("title")` and the fix becomes *set or remove*, exactly as the header
+   does it. Not asked for — ask before adding.

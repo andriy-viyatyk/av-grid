@@ -25,8 +25,8 @@
         <h1>Editing</h1>
         <p>Click a focused cell to edit it — the caret lands where you clicked. Enter or F2 opens
         with the value selected, so the next keystroke replaces it; so does simply typing over the
-        cell. Tab and the vertical arrows commit and move on. Booleans have a checkbox;
-        <code>Status</code> has a dropdown.</p>
+        cell. Tab and the vertical arrows commit and move on; Tab on the last cell adds a row.
+        Booleans have a checkbox; <code>Status</code> has a dropdown.</p>
         <div class="row">
             <button id="edit">startEdit(0, 1)</button>
             <button id="set">setCellValue(0, 3, 42)</button>
@@ -72,12 +72,17 @@
                     say("  … rejected by onEdit");
                     return false;
                 }
-                // Persist here. The grid writes row[column.key] itself unless you return false.
+                // The grid writes row[column.key] itself unless you return false.
             },
 
-            // The value could not be coerced to the column's type — usually a value that is not
-            // one of the column's `options`. The default is to do nothing at all.
-            onInvalidEdit: (e) => say(`onInvalidEdit ${String(e.column.key)}: ${JSON.stringify(e.value)}`),
+            // After the change, once per action: one event for a whole paste, or for a row added
+            // with its first value. Save here.
+            onDataChange: (e) =>
+                say(`onDataChange ${e.reason} (${e.source}): ${e.edits.length} cells, +${e.addedRows.length} -${e.deletedRows.length} rows`),
+
+            // What was entered was not written: `validate` returned undefined, or it is not one of
+            // the column's `options`, or its row was removed meanwhile (`e.reason` says which).
+            onInvalidEdit: (e) => say(`onInvalidEdit ${String(e.column.key)} (${e.reason}): ${JSON.stringify(e.value)}`),
 
             columns: [
                 // Read-only: no editor opens here, and Delete does not clear it.
@@ -91,8 +96,9 @@
                 // option keeps its type.
                 { key: "status", name: "Status", width: 130, options: ["open", "pending", "closed"] },
 
-                // A validate that coerces rather than rejects. Return undefined to reject,
-                // which fires onInvalidEdit.
+                // `value` is what was typed or pasted, as text, and `undefined` for the Delete key.
+                // Return what to write, or undefined to keep the old value, which fires
+                // onInvalidEdit. Without a `validate`, a number column writes 0 for such text.
                 {
                     key: "score",
                     name: "Score",
@@ -100,6 +106,7 @@
                     align: "right",
                     dataType: "number",
                     validate: (col, row, value) => {
+                        if (value === undefined) return null;
                         const n = Number(value);
                         return Number.isFinite(n) ? Math.min(100, Math.max(0, n)) : undefined;
                     },

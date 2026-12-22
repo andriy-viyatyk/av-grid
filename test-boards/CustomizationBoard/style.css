@@ -2,9 +2,8 @@
  *
  * The grid brings its own stylesheet — av-grid injects it — so nothing here styles a cell
  * except the four rules under "the class hooks", which exist only because this board's own
- * JavaScript asks for them. Each of those out-specifies `.avg-data-cell`: the grid's sheet is
- * injected during `create()`, so it lands *after* this file and a bare `.p-critical` setting
- * `color` loses the specificity tie.
+ * JavaScript asks for them. Each of those has two classes, because the library's rule is
+ * `.avg-grid .avg-data-cell` and a bare `.p-critical` loses to it.
  */
 
 html, body {

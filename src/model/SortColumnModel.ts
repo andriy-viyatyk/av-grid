@@ -133,12 +133,16 @@ export class SortColumnModel<R> {
         this.updateRowCompare();
     };
 
-    /** Store arity-correct: never an empty array, never an array in single mode. */
+    /**
+     * Store arity-correct: never an empty array, never an array in single mode. The options hold it
+     * too, as they hold the filters: a sort given later is checked against the one the grid has.
+     */
     private store = (list: readonly SortColumn[]): void => {
-        const multi = Boolean(this.model.options.multiSort);
-        this.model.state.update((s) => {
-            s.sort =
-                list.length === 0 ? undefined : multi ? list : list[0];
+        const { options, state } = this.model;
+        const sort = list.length === 0 ? undefined : options.multiSort ? list : list[0];
+        options.sort = sort;
+        state.update((s) => {
+            s.sort = sort;
         });
     };
 

@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { applyCellStyle } from "./cellStyle";
 import { RenderGrid, type RenderGridShellOptions } from "./RenderGrid";
 import type { RenderCellParams, RenderedCell } from "./types";
 
@@ -1198,5 +1199,42 @@ describe("onCellAttached / onCellReleased", () => {
         grid.container.dispatchEvent(new Event("scroll"));
         await nextFrame();
         expect(calls.length).toBeGreaterThan(before);
+    });
+});
+
+describe("applyCellStyle", () => {
+    /** The renderer of the README: nothing but the element, its place and its text. */
+    const renderCell = (p: RenderCellParams): RenderedCell => {
+        const el = p.previous ?? p.recycle?.() ?? document.createElement("div");
+        applyCellStyle(el, p.style);
+        el.textContent = `Item ${p.row}`;
+        return el;
+    };
+
+    it("puts every cell in its place without a stylesheet", () => {
+        const { grid } = createGrid({ renderCell });
+        const cell = grid.area.lastElementChild as HTMLElement;
+        const row = Number(cell.textContent!.slice(5));
+        expect(row).toBeGreaterThan(0);
+        expect(cell.style.position).toBe("absolute");
+        expect(cell.style.top).toBe(`${row * 20}px`);
+        expect(cell.style.height).toBe("20px");
+        expect(cell.style.width).toBe("100px");
+        grid.destroy();
+    });
+
+    it("writes only what changed, and the position once", () => {
+        const el = document.createElement("div");
+        const at = (left: number, top: number) =>
+            ({ display: "inline-flex", position: "absolute", left, top, width: 100, height: 20 }) as const;
+        applyCellStyle(el, at(0, 0));
+        // A renderer may have a position of its own. It is not taken back.
+        el.style.position = "relative";
+        applyCellStyle(el, at(100, 40));
+        expect(el.style.position).toBe("relative");
+        expect([el.style.left, el.style.top]).toEqual(["100px", "40px"]);
+        const written = vi.spyOn(el.style, "top", "set");
+        applyCellStyle(el, at(200, 40));
+        expect(written).not.toHaveBeenCalled();
     });
 });

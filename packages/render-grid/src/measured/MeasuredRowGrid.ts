@@ -7,7 +7,7 @@
  * log entry with a stack trace in it, a comment with an image in it. This is that case.
  *
  * ```js
- * import { MeasuredRowGrid } from "av-grid";
+ * import { MeasuredRowGrid, applyCellStyle } from "av-render-grid";
  *
  * const grid = new MeasuredRowGrid(host, {
  *     rowCount: () => entries.length,
@@ -43,8 +43,8 @@
  * ## The one thing a renderer must do differently
  *
  * Call `p.measure(element)` with the element whose natural height **is** the row's height —
- * normally a child of the cell, not the cell. The engine writes the cell's `height` from what
- * it currently believes, so a cell measures back exactly what it was told and never grows; a
+ * normally a child of the cell, not the cell. `applyCellStyle` gives the cell the height the
+ * engine currently believes, so a cell measures back exactly what it was told and never grows; a
  * child, laid out by its own content, measures what the row actually needs. A renderer that
  * nominates nothing falls back to measuring the cell, which is correct for a cell the renderer
  * left unsized and a no-op for one it sized.

@@ -6,7 +6,7 @@
  * viewport costs.
  *
  * ```js
- * import { RenderGrid } from "av-render-grid";
+ * import { RenderGrid, applyCellStyle } from "av-render-grid";
  * const grid = new RenderGrid(host, {
  *     rowCount: 100_000,
  *     height: "100%",
@@ -15,6 +15,7 @@
  *     columnWidth: () => "100%",
  *     renderCell: (p) => {
  *         const el = p.previous ?? p.recycle?.() ?? document.createElement("div");
+ *         applyCellStyle(el, p.style);
  *         el.textContent = `Row ${p.row}`;
  *         return el;
  *     },
@@ -22,7 +23,7 @@
  * ```
  *
  * The engine has no stylesheet and no dependencies. `av-grid` depends on this package at the
- * same version and re-exports everything below (except `getLength` / `getStarts`).
+ * same version and re-exports everything below except `minColumnWidth`, `getLength` and `getStarts`.
  *
  * Everything reachable from this file is public API and documented in `docs/api.md` of this
  * package. Everything else is internal and may change without notice.
@@ -62,6 +63,7 @@ export {
     getStarts,
 } from "./render/renderInfo";
 export { prepareRerender } from "./render/rerender-check";
+export { applyCellStyle } from "./render/cellStyle";
 
 // --- measured row heights (opt-in companion over the engine) ---------------
 

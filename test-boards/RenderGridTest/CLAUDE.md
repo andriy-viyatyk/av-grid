@@ -16,7 +16,7 @@ npm run build:board          # from C:\projects\av-grid — bundles the engine p
 ```
 
 Then open the board in Persephone and click **Run benchmark**. After editing board files, apply
-the changes with the `board_refresh` MCP tool (boards do not auto-reload).
+the changes with `pages[id].editor.reload()` (boards do not auto-reload).
 
 `lib/` is a **build artifact and is gitignored** — a fresh clone must run `npm run build:board`
 before the board will load.
@@ -33,7 +33,7 @@ await window.bench.scrollTo(y)             // and .settle(frames), .createGrid()
 window.bench.grid                          // the live RenderGrid; .stats, .pool, .model
 ```
 
-Use `browser_evaluate { pageId }` with the board's page id from `list_pages` (`editor:
+Use `pages[id].editor.evaluate()` with the board's page id from `pages` (`editor:
 "board-view"`). `grid.resetStats()` zeroes the counters so a phase can be measured in isolation.
 
 ## The scroll-loss rig — `window.scrollLoss`
@@ -94,7 +94,7 @@ request wants, so a clamp is unmistakable rather than a near miss.
 `"timeout"` and `"raf"` all land at **100** — and are *supposed to*, after the fix as well as before.
 They are the wrong entry point, not a regression, and leaving them alone is what makes the feature
 additive. If `"afterPaint"` comes back `unsupported: true`, the board's `lib/` predates the feature:
-run `npm run build:board` and `board_refresh`.
+run `npm run build:board` and a reload of the board.
 
 **Gotchas this rig cost:**
 
@@ -106,7 +106,7 @@ run `npm run build:board` and `board_refresh`.
   `root.getBoundingClientRect().height` and the container's inline `max-height` / `max-width` /
   `overflow-x`. Asserting on `grid.getOptions()` would have passed against the broken build, because
   the options were being stored correctly all along and simply never applied.
-- **`open_board` on an already-open board can serve a stale `lib/`.** After a `npm run build:board`, a freshly opened page came back with `scrollToRowAfterPaint` `undefined` and every gap-4/gap-5 number at its *pre-fix* value — which reads exactly like a regression and is not one. `board_refresh { pageId }` fixes it. Check the bundle, not the symptom: `typeof grid.model.scrollToRowAfterPaint` against `grep -c scrollToRowAfterPaint lib/av-grid.js`.
+- **`boards.openBoard()` on an already-open board can serve a stale `lib/`.** After a `npm run build:board`, a freshly opened page came back with `scrollToRowAfterPaint` `undefined` and every gap-4/gap-5 number at its *pre-fix* value — which reads exactly like a regression and is not one. `pages[id].editor.reload()` fixes it. Check the bundle, not the symptom: `typeof grid.model.scrollToRowAfterPaint` against `grep -c scrollToRowAfterPaint lib/av-grid.js`.
 - **Measuring the box is not enough for gap 5** — `gap5Renders` exists because a shell can resize
   without the engine noticing. The number that proves it is `model.visibleRowCount`: 5 at 100px, 16
   at 360px.
@@ -259,5 +259,5 @@ between the scroll **movement** and the **event**, which is the browser's, not t
 
 ## Reference
 
-Persephone board API (`persephone.*`, the `--p-*` theme contract, `browser_*` testing):
-`read_guide("boards")`.
+Persephone board API (`persephone.*`, the `--p-*` theme contract, testing):
+`persephone://guides/boards`.

@@ -19,15 +19,18 @@ npm install av-grid react react-dom
 ```
 
 ```tsx
+import type { Column } from "av-grid";
 import { AVGrid } from "av-grid/react";
 import "av-grid/av-grid.css";           // or let the grid inject it — see Styling
 
-const columns = [
+const columns: Column<Person>[] = [
     { key: "name", name: "Name", width: 200 },
     { key: "score", name: "Score", dataType: "number" },
 ];
 
-export function People({ people }) {
+interface Person { id: number; name: string; score: number }
+
+export function People({ people }: { people: Person[] }) {
     return (
         <AVGrid
             rows={people}
@@ -53,8 +56,8 @@ const gridRef = useRef<AVGridInstance<Row>>(null);
 
 **Give the host a height.** The grid measures the element it is mounted into, exactly as
 [`AVGrid.create`](api.md) does. `style={{ height: 400 }}` works; so does a flex child with
-`style={{ flex: "1 1 auto", minHeight: 0 }}`. A host with no height renders a grid one pixel tall
-and no error.
+`style={{ flex: "1 1 auto", minHeight: 0 }}`. In a host with no height of its own the grid is 400 px high,
+unless you pass `growToHeight`.
 
 ---
 
@@ -64,13 +67,9 @@ Options flow **down** as props. State changes come **back** through the callback
 has. A host that wants to *drive* the grid reaches the instance through the `ref` and calls the
 documented methods.
 
-The wrapper adds **no controlled-prop machinery of its own**: it does not re-push the grid's state
-on every render, and it keeps no second copy of it. That was tried once against this library and
-rejected (the *"controlled-props compatibility layer"* entry in
-[`tasks/plan-done-03.md`](../tasks/plan-done-03.md)).
+The wrapper does not re-push the grid's state on every render, and it keeps no second copy of it.
 
-The mechanical consequence, worth stating because it is what people ask: **an imperative change is
-not reverted by the next render.** The wrapper diffs its own previous props, never the grid's live
+So **an imperative change is not reverted by the next render.** The wrapper diffs its own previous props, never the grid's live
 state. `gridRef.current.setFilters(…)` survives every re-render that does not itself pass a
 different `filters` prop.
 
@@ -95,7 +94,7 @@ each in React state and echo its callback straight back down:
 | `searchString` | *(host-owned — the grid never changes it itself)* | `getSearchString()` / `setSearchString()` |
 
 ```tsx
-const [sort, setSort] = useState<SortColumn>();
+const [sort, setSort] = useState<SortState>();
 const [filters, setFilters] = useState<Filter[]>();
 
 <AVGrid
@@ -112,12 +111,8 @@ Click a header and the round trip is: the grid sorts → `onSortChange` → `set
 wrapper sends `setOptions({ sort })` → **the core compares by value, finds no change, and returns.**
 One extra render, no second callback, no loop.
 
-That holds because each setter guards on value, not identity — `SortColumnModel` element by
-element (which is what makes the `multiSort` array echo terminate too), `ColumnsModel` column by
-column (so `columns` with `onColumnsChange` round-trips as well), `FiltersModel` filter by
-filter, `SelectedModel` on set membership, `FocusModel` field by field. `src/react/AVGridReact.test.tsx` pins these round trips and
-`src/model/FocusModel.test.ts` pins the focus guard directly, because an echo loop is exactly what
-would appear if one of those guards were ever dropped.
+That holds because each setter compares values, not references: `sort`, `filters`, `selected`, `focus`,
+and `columns` with `onColumnsChange` as well.
 
 The cost is one `setOptions` per commit in which the prop's *reference* changed. Keep the value in
 state, as above, rather than rebuilding it during render, and that is one call per real change.
@@ -142,11 +137,10 @@ your fetch instead of your state echo:
 ```
 
 No new prop shape: both are plain booleans through the ordinary option diff, and a text filter's
-value arrives in `onFiltersChange` as `{ op: "contains" | "equals" | "startsWith", text: string }`,
+value arrives in `onFiltersChange` as [`TextFilterValue`](api.md#filtertype-text--the-built-in-text-filter),
 ready to translate into a query.
 
-`focus` is worth a word, because it is the newest of the four and the one people reach for when
-restoring a session: pass it **keys only** — `{ rowKey, columnKey, isDragging: false }` — and the
+To restore a session, pass `focus` **keys only** — `{ rowKey, columnKey, isDragging: false }` — and the
 grid resolves the indices against the rows as they are now, so a restored focus lands on the right
 row even after a sort. When the rows are still loading it waits for them; give `getRowKey` then,
 because an empty array says nothing about which property is the key. Add `selection` to restore a whole
@@ -197,7 +191,7 @@ import { CALLBACK_OPTION_KEYS } from "av-grid";
 It holds every option the grid calls to *report* or to *intercept*: `onSelectionChange`, `onEdit`,
 `onInvalidEdit`, `onDataChange`, `onAddRows`, `onDeleteRows`, `onAddColumns`, `onDeleteColumns`, `onSortChange`,
 `onFiltersChange`, `filterLabel`, `onColumnResize`, `onColumnResizeEnd`, `onColumnsReorder`, `onColumnsChange`, `onVisibleRowsChange`,
-`onFocusChange`, `onCellClick`, `onCellDoubleClick`, `onCellContextMenu`, `getContextMenuItems`,
+`onScrollChange`, `onFocusChange`, `onCellClick`, `onCellDoubleClick`, `onCellContextMenu`, `getContextMenuItems`,
 `onCellClass`, `rowClass`, `footerRowClass`, `columnGroupRender` and `columnGroupClass`.
 
 **Pass `onDataChange`, `onCellClass`, `rowClass` and `footerRowClass` from the first render if you use
@@ -232,12 +226,6 @@ array rebuilt during render sends a `setOptions` per commit. `treeColumn` is an 
 the same rule; its `expanded` reader usually closes over host state, so a new object per toggle is
 expected and is exactly the repaint a toggle needs — `onTreeToggle` stays outside it so it can be
 stable on its own.
-
-Three callbacks are on the paint path: `onCellClass`, `rowClass` and `footerRowClass` are consulted
-per *cell*, and their presence alone makes the cell renderer build a context object it otherwise
-skips. The wrapper therefore proxies them **only when they are passed on the first render**. Pass
-them from the start if you pass them at all; one that appears later still works, but goes through
-lane 3.
 
 ---
 
@@ -337,9 +325,6 @@ is already in your state if you round-trip it, and everything a chip does is one
 </div>
 ```
 
-`test-boards/ReactApp/` renders exactly this next to the built-in bar, so the two stay provably
-interchangeable.
-
 ## React components inside the grid's hooks
 
 The grid's customization hooks take DOM, because they run inside its own rendering. Two of them
@@ -377,7 +362,7 @@ element) — still written inside your React file, just not JSX:
 { key: "score", render: (c) => `<b>${c.highlight(c.value)}</b>` }
 ```
 
-Everything `docs/api.md` promises the DOM versions of these hooks — the editor's positioning,
+Everything [`api.md`](api.md) promises the DOM versions of these hooks — the editor's positioning,
 Escape/Tab handling and teardown on every exit path; the filter's Apply/Clear, chip, persistence
 and cascade — applies to the adapted ones unchanged. The adapters also absorb the two timing
 traps: the component is mounted **synchronously** (`flushSync`), because the grid measures and
@@ -391,10 +376,9 @@ Nothing here is React-specific. The grid injects its stylesheet on first use, so
 `av-grid/av-grid.css` above is optional — set `injectStyles={false}` if you would rather link it
 yourself, as a bundler-managed stylesheet or a CSP-friendly `<link>`.
 
-Theming is the `--p-*` / `--avg-*` token contract described in
-[Theming](capabilities.md#theming): set the tokens on any ancestor — the app shell, a themed
-panel, `:root` — and every grid under it follows. There is no theme prop and there is not going to
-be one.
+There is no theme prop. Set the `--p-*` tokens on any ancestor — the app shell, a themed panel, `:root` — and
+every grid under it follows. The `--avg-*` ones work on the grid's own root only, for example as
+`.my-grid .avg-grid`; see [Theming](api.md#theming).
 
 ---
 
@@ -418,10 +402,8 @@ cycles, and the second mount builds a fresh instance. One live grid, no warnings
   numbers.
 - **An editing session as a prop.** `startEdit()`, `commitEdit()`, `cancelEdit()` and `getEdit()`
   stay on the instance. An open editor is transient UI mid-keystroke, not state a host should be
-  round-tripping through a render; the same goes for the scroll position, which has `scrollToRow()`
-  and no option, because a prop that fights the user's own scrolling is a bug rather than a
-  feature.
-- **Controlled-prop machinery.** See above.
+  round-tripping through a render. The same goes for the scroll position: `initialScroll` sets it once,
+  `onScrollChange` reports it, and `scrollToRow()` moves it.
 - **SSR / RSC.** The grid renders into a live DOM by design. The wrapper mounts in an effect,
   which never runs on the server, so a server render emits the empty host `<div>` and the grid
   appears on hydration. That is the support; there is nothing to configure.

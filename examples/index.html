@@ -80,7 +80,8 @@
         <li>
             <a href="06-editing.html">Editing</a>
             <p class="d">Click-to-edit with the caret where you clicked, a dropdown column, a
-            boolean checkbox, <code>validate</code>, and an <code>onEdit</code> that can veto.</p>
+            boolean checkbox, <code>validate</code>, an <code>onEdit</code> that can veto, and
+            <code>onDataChange</code> to save on.</p>
         </li>
         <li>
             <a href="07-clipboard.html">Clipboard</a>
@@ -99,7 +100,7 @@
         </li>
         <li>
             <a href="10-customization.html">Customization</a>
-            <p class="d">All seven host hooks in one file: status colours from
+            <p class="d">The customization hooks in one file: status colours from
             <code>cellClass</code>, an overdue row from <code>rowClass</code>, a date-picker
             <code>editor</code>, a date-range <code>filter</code>, a <code>copyValue</code> on a
             rendered column, and a priority <code>sortValue</code>.</p>
@@ -110,8 +111,7 @@
             rows <code>link</code>s (<code>rowNoun</code>), a term marked without filtering
             (<code>highlightString</code>), a host footer under the last row
             (<code>extraElement</code>) with room reserved by <code>whiteSpaceY</code>, and a
-            host-drawn context menu whose icons are matched by the built-in item
-            <code>id</code>s.</p>
+            context menu of its own, with icons given by item id (<code>menuIcons</code>).</p>
         </li>
         <li>
             <a href="12-react.html">React wrapper</a>
@@ -143,13 +143,6 @@
             <code>filterType: "text"</code>: contains / equals / starts with.</p>
         </li>
         <li>
-            <a href="17-tree-lazy.html">A tree that loads on expand</a>
-            <p class="d">The deepest level is fetched when a node is expanded. While the request
-            is in flight <code>treeColumn.busy</code> puts a spinner in the chevron's own slot and
-            takes the gesture off — press as often as you like, nothing toggles, and the row does
-            not move. <code>treeColumn.spinner</code> replaces the built-in spinner with yours.</p>
-        </li>
-        <li>
             <a href="16-dialog.html">A grid inside a modal dialog</a>
             <p class="d">A native <code>&lt;dialog&gt;</code> opened with
             <code>showModal()</code> puts itself in the browser's top layer and makes the rest of
@@ -158,12 +151,19 @@
             and leaves the dialog standing.</p>
         </li>
         <li>
+            <a href="17-tree-lazy.html">A tree that loads on expand</a>
+            <p class="d">The deepest level is fetched when a node is expanded. While the request
+            is in flight <code>treeColumn.busy</code> puts a spinner in the chevron's own slot and
+            takes the gesture off — press as often as you like, nothing toggles, and the row does
+            not move. <code>treeColumn.spinner</code> replaces the built-in spinner with yours.</p>
+        </li>
+        <li>
             <a href="https://github.com/andriy-viyatyk/av-grid/blob/main/examples/persephone-board/README.md">Persephone board (README on GitHub)</a>
             <p class="d">The grid on a board, themed entirely by the <code>--p-*</code> contract —
             with no theming code at all. <strong>Not a live page here</strong>: a board runs inside
             Persephone, which injects the <code>persephone</code> API and the <code>--p-*</code>
             theme — on a plain https page none of that exists. The README shows how to scaffold
-            it with <code>create_board</code>.</p>
+            it.</p>
         </li>
     </ol>
 

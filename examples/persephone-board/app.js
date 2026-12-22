@@ -99,5 +99,5 @@ persephone.onThemeChange?.(() => {
 
 report();
 
-/** So a session can be driven through browser_evaluate with no clicking. */
+/** So a session can be driven through `editor.evaluate()` with no clicking. */
 window.grid = grid;

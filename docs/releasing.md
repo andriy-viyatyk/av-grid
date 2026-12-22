@@ -1,6 +1,9 @@
 # Releasing
 
-Cutting a release is two commands. Everything after them is automated.
+Cutting a release is a changelog entry and two commands. Everything after them is automated.
+
+First write what changed into [`CHANGELOG.md`](../CHANGELOG.md), under the number of the coming version:
+new members, fixes, and everything a consumer notices without changing code. Commit it. Then:
 
 ```bash
 npm version patch      # or minor / major — bumps, syncs, commits, tags
@@ -10,7 +13,7 @@ git push --follow-tags # pushes main and the tag; the tag starts the release
 That is the whole procedure. The rest of this page is what those two commands set in motion, and
 what to do when something goes wrong.
 
-**One release publishes two packages** (since task 77): the engine, `av-render-grid`
+**One release publishes two packages**: the engine, `av-render-grid`
 (`packages/render-grid/`), and `av-grid`. They always carry the **same version**, and av-grid
 depends on exactly the engine of its own version. A release that changes only one of them still
 publishes both; that is the price of never having a compatibility matrix.
@@ -35,7 +38,8 @@ that misreports itself.
 [`.github/workflows/release.yml`](../.github/workflows/release.yml) triggers on `v*` and does the
 rest — checks the tag against both manifests and the dependency, runs the full suite, builds,
 publishes **the engine first and then av-grid** to npm with provenance attestations, and creates the
-GitHub release with generated notes. The engine step is skipped when that version is already on
+GitHub release with generated notes, a link to the commits. To show the changelog
+there, replace them with `gh release edit v<version> --notes-file <file>`. The engine step is skipped when that version is already on
 npm, so a run that published the engine and then failed on av-grid can simply be re-run.
 
 **Watch it:** `gh run watch` — or the Actions tab. If the workflow fails, nothing was published;
@@ -59,28 +63,11 @@ The configuration lives on npmjs.com, under **each** package (`av-grid` and `av-
 | Workflow filename | `release.yml` |
 | Environment | *(empty)* |
 
-**The engine's first version is published by hand.** npm attaches a trusted publisher to a package
-that exists, and `av-render-grid` does not exist until its first release. So, once, before pushing
-the first tag that contains it:
-
-```bash
-npm login                                   # as the maintainer
-npm run build
-npm publish -w av-render-grid --dry-run     # review the file list
-npm publish -w av-render-grid --access public
-```
-
-then add the trusted publisher on the new package's settings page, and push the tag. The workflow
-sees the engine version already on npm, skips it, and publishes av-grid.
-
-**A new trusted publisher must be validated by a publish within about two days.** npm creates the
-connection as *Pending validation* and asks for one publish through it before a deadline shown on
-the settings page. The release that follows the manual first publish skips the engine, so it does
-not count: cut the next patch through the workflow before the deadline (`npm version patch` and
-push — a release with no code change is fine). That is what 2.15.1 was for. If a connection lapses
-anyway, delete it and add it again before the next release, or that release's engine step fails. (If npm has since added a
-way to configure a trusted publisher before the first publish, use that instead and skip the manual
-step.)
+**A new package needs its first version published by hand**, because npm attaches a trusted publisher only
+to a package that exists: `npm login`, `npm run build`, `npm publish -w <package> --dry-run` to read the file
+list, `npm publish -w <package> --access public`, then add the publisher on the settings page. npm asks for
+one publish *through* it within about two days; if it lapses, delete the connection and add it again.
+(Both packages have this behind them, since 2.15.1.)
 
 Two consequences worth knowing:
 
@@ -97,7 +84,8 @@ branch and at the `v1.0.5-react` tag. Nothing in the 1.x line shares an API with
 why the rewrite took a major bump rather than continuing the sequence.
 
 Ordinary semver from here. The public surface is [`docs/api.md`](api.md) — if a change alters
-anything on that page in a way existing code would notice, it is a major.
+anything on that page in a way existing code has to be changed for, it is a major. A corrected behavior that
+somebody may notice is a minor, and is named in the changelog.
 
 ## Recovering
 

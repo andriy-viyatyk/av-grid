@@ -1,0 +1,16 @@
+/*
+ * The published declarations as Node resolves them: through `exports`, with no `paths`, once from an
+ * ES module and once from CommonJS. A name that does not arrive with its type is an error here.
+ */
+{
+    "extends": "../../../tsconfig.json",
+    "compilerOptions": {
+        "module": "node16",
+        "moduleResolution": "node16",
+        "noEmit": true,
+        "types": [],
+        "rootDir": "../../..",
+        "paths": {}
+    },
+    "include": ["./*.mts", "./*.cts"]
+}
