@@ -76,8 +76,6 @@ export class AVGridEvents<R> {
         sourceKey: string;
         targetKey: string;
     }>();
-    readonly onRowsAdded = new Subscription<{ rows: R[]; insertIndex?: number }>();
-    readonly onRowsDeleted = new Subscription<{ rowKeys: string[] }>();
     readonly onSortColumn = new Subscription<{ columnKey: string; append?: boolean }>();
 
     /**
@@ -101,8 +99,6 @@ export class AVGridEvents<R> {
         this.onColumnResize.clear();
         this.onColumnResizeEnd.clear();
         this.onColumnsReorder.clear();
-        this.onRowsAdded.clear();
-        this.onRowsDeleted.clear();
         this.onSortColumn.clear();
         this.onFiltersChanged.clear();
     }

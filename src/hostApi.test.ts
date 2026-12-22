@@ -159,13 +159,21 @@ describe("getColumnState / applyColumnState", () => {
         expect(g.getFocus()).toMatchObject({ columnKey: "c", selection: { colStart: 0 } });
     });
 
+    it("takes back a width of 0", () => {
+        const { g } = grid();
+        g.setColumns(g.getColumns().map((c) => ({ ...c, width: 0 })));
+        const state = g.getColumnState();
+        g.applyColumnState(JSON.parse(JSON.stringify(state)));
+        expect(g.getColumnState()).toEqual(state);
+    });
+
     it.each([
         [undefined, "must be an array"],
         [{ a: 1 }, "must be an array"],
         [[null], "state[0]"],
         [[{ width: 10 }], "`key`"],
         [[{ key: "a", width: "wide" }], '"wide"'],
-        [[{ key: "a", width: 0 }], "number of pixels"],
+        [[{ key: "a", width: -1 }], "number of pixels"],
         [[{ key: "a", width: null }], "null"],
         [[{ key: "a", hidden: "no" }], "boolean"],
     ])("refuses %j and changes nothing", (state, message) => {

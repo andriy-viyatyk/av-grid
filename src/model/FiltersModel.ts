@@ -17,7 +17,16 @@
  * passing `persistFilters` at all is the host's consent to write.
  */
 
-import { compareValues, exactText, sameValue, valueKey, valueLabel, valueTest } from "../cellValue";
+import {
+    compareValues,
+    exactText,
+    packValue,
+    sameValue,
+    unpackValue,
+    valueKey,
+    valueLabel,
+    valueTest,
+} from "../cellValue";
 import { filterRows, optionFilterValues, optionValue, searchWords } from "../gridUtils";
 import { validateFilters } from "../validate";
 import type {
@@ -31,8 +40,8 @@ import type {
 import type { AVGridModel } from "./AVGridModel";
 
 /**
- * Bumped when the stored shape changes. "2" marks the values that were `Date`s; the version before
- * it is still read (see `reviveUnmarkedFilters`), and anything older is discarded.
+ * Bumped when the stored shape changes. "2" has the values as `packValue` writes them; the version
+ * before it is still read (see `reviveUnmarkedFilters`), and anything older is discarded.
  */
 export const FILTERS_CONFIG_VERSION = "2";
 const UNMARKED_DATES_VERSION = "1";
@@ -72,33 +81,29 @@ function reviveValue(value: any, isDateFilter: boolean): any {
         : revived;
 }
 
-/** What storage holds for a `Date` option: JSON keeps the instant, `valueType` keeps the type. */
-interface StoredDateOption extends Omit<DisplayOption, "value"> {
-    value: string | null;
-    valueType: "date";
-}
-
-const isStoredDate = (option: any): option is StoredDateOption =>
-    option !== null && typeof option === "object" && option.valueType === "date";
-
 /** Only the checklist's values are options. A custom filter's value has whatever shape it has. */
 const holdsOptions = (filter: AnyFilter): boolean =>
     Array.isArray(filter.value) && (filter.type ?? "options") === "options";
 
-function markDate(option: any): any {
+/** An option as storage holds it: with `packValue`, which keeps what JSON would lose of its value. */
+function packOption(option: any): unknown {
     const isOption = option !== null && typeof option === "object" && "value" in option;
-    const value = isOption ? option.value : option;
-    if (!(value instanceof Date)) return option;
-    return isOption
-        ? { ...option, valueType: "date" }
-        : { value, label: valueLabel(value), valueType: "date" };
+    return isOption ? { ...option, value: packAny(option.value) } : packAny(option);
 }
 
-function unmarkDate(option: any): any {
-    if (!isStoredDate(option)) return option;
-    const { valueType: _marker, ...rest } = option;
-    // An invalid `Date` is `null` in JSON, and `new Date(null)` would be a real day in 1970.
-    return { ...rest, value: new Date(option.value ?? NaN) };
+/** Something with no exact form, an instance of a class, is stored as what JSON makes of it. */
+function packAny(value: unknown): unknown {
+    try {
+        return packValue(value);
+    } catch {
+        return packValue(JSON.parse(JSON.stringify(value) ?? "null"));
+    }
+}
+
+function unpackOption(stored: any): unknown {
+    // A bare value that is an object is packed as an array, so an object is an option.
+    const isOption = stored !== null && typeof stored === "object" && "value" in stored;
+    return isOption ? { ...stored, value: unpackValue(stored.value) } : unpackValue(stored);
 }
 
 /** Does this column hold `Date`s or strings? `undefined` when no row can answer that. */
@@ -117,7 +122,7 @@ function columnValueType<R>(
 }
 
 /**
- * Filters stored before dates were marked, read with the rows as the guide: a string that looks
+ * Filters stored before values were packed, read with the rows as the guide: a string that looks
  * like a date becomes one only in a column that holds `Date`s. When no row can tell, the filter is
  * dropped — guessed wrong, it would match nothing and hide every row.
  */
@@ -147,7 +152,7 @@ function reviveUnmarkedFilters<R>(
 
 /**
  * Turn what `JSON.parse` gave back into filters, reviving ISO date strings into `Date`s. For
- * filters a host serialized itself: the grid's own storage marks its dates and does not guess.
+ * filters a host serialized itself: the grid's own storage packs its values and does not guess.
  *
  * The reference replaced each option *object* with a bare `Date`, so a restored filter lost
  * its labels and `filtersMatch` had to accept two shapes to cope. Here the `Date` goes back
@@ -214,7 +219,7 @@ export function readStoredFilters<R>(
     return loadStoredFilters(persist, (filters) => reviveFilters(filters, columns), columns);
 }
 
-/** `reviveUnmarked` reads a config from before dates were marked — only the grid has rows for it. */
+/** `reviveUnmarked` reads a config from before values were packed — only the grid has rows for it. */
 function loadStoredFilters<R>(
     persist: PersistFiltersOptions | undefined,
     reviveUnmarked: (filters: readonly any[]) => Filter[],
@@ -229,7 +234,9 @@ function loadStoredFilters<R>(
         const config = JSON.parse(raw);
         if (config && Array.isArray(config.filters)) {
             if (config.configVersion === FILTERS_CONFIG_VERSION) {
-                return reviveEach(config.filters, columns, unmarkDate);
+                return reviveEach(config.filters, columns, (option, filter) =>
+                    holdsOptions(filter) ? unpackOption(option) : option,
+                );
             }
             if (config.configVersion === UNMARKED_DATES_VERSION) {
                 return reviveUnmarked(config.filters);
@@ -267,7 +274,7 @@ export function writeStoredFilters<R>(
                     : filter;
             }
             const f = filter as AnyFilter;
-            return holdsOptions(f) ? { ...f, value: f.value.map(markDate) } : f;
+            return holdsOptions(f) ? { ...f, value: f.value.map(packOption) } : f;
         });
         storage.setItem(
             filtersStorageKey(persist.name),

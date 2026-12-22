@@ -1124,3 +1124,258 @@ describe("a focused row × new rows that repeat its id", () => {
         expect(names(g)).toEqual(["Row 2", "Row 3", "Row 4"]);
     });
 });
+
+describe("rows changed in place × rows the grid adds or deletes", () => {
+    const press = (g: AVGrid<any>, code: string, init: KeyboardEventInit = {}) =>
+        g.element.dispatchEvent(
+            new KeyboardEvent("keydown", {
+                bubbles: true,
+                cancelable: true,
+                code,
+                key: code,
+                ...init,
+            }),
+        );
+    const ids = (g: AVGrid<any>) => g.getVisibleRows().map((r) => r.id);
+    const focused = (g: AVGrid<any>) => g.getFocus()?.rowKey;
+
+    /** Rows 1 and 3 are displayed. By now 2 and 4 would pass the filter too, and nobody has asked. */
+    function filtered(extra: Partial<AVGridOptions<Row>> = {}) {
+        const data = rows().map((r) => ({ ...r, name: r.id % 2 ? "open" : "closed" }));
+        let next = 100;
+        const added: number[] = [];
+        const g = grid({
+            rows: data,
+            filters: [{ columnKey: "name", value: ["open"] }],
+            canAddRows: true,
+            canDeleteRows: true,
+            newRow: () => ({ id: next++ }) as Row,
+            onDataChange: (e) => added.push(...e.addedRows.map((r) => r.id)),
+            ...extra,
+        });
+        data[1].name = data[3].name = "open";
+        g.refresh();
+        return { g, data, added };
+    }
+
+    it("Ctrl+Insert puts the focus and the next keystroke on the new row", () => {
+        const { g, data, added } = filtered();
+        g.focusCell(1, SCORE);
+        press(g, "Insert", { ctrlKey: true });
+        expect(ids(g)).toEqual([1, 100, 3]);
+        expect(focused(g)).toBe("100");
+
+        press(g, "Digit7", { key: "7" });
+        g.commitEdit();
+        expect(data.map((r) => r.score)).toEqual([10, 20, 30, 40]);
+        expect(g.getVisibleRows()[1]).toMatchObject({ id: 100, score: 7 });
+        expect(added).toEqual([100]);
+    });
+
+    it("a paste past the end goes into the new rows", () => {
+        const { g, data, added } = filtered();
+        g.focusCell(1, SCORE);
+        g.pasteText("7\n8\n9");
+        expect(data.map((r) => r.score)).toEqual([10, 20, 7, 40]);
+        expect(ids(g)).toEqual([1, 3, 100, 101]);
+        expect(g.getVisibleRows().map((r) => r.score)).toEqual([10, 7, 8, 9]);
+        expect(added).toEqual([100, 101]);
+        expect(g.getSelection()?.rowRange).toEqual([1, 3]);
+    });
+
+    it.each([
+        ["ArrowDown", {}],
+        ["Tab", {}],
+    ])("%s goes onto the blank row, and takes only that one back", (code, init) => {
+        const { g, data } = filtered();
+        g.focusCell(1, SCORE);
+        press(g, code, init);
+        expect(ids(g)).toEqual([1, 3, 100]);
+        expect(focused(g)).toBe("100");
+
+        data[1].name = data[3].name = "open";
+        press(g, "ArrowUp");
+        expect(ids(g)).toEqual([1, 3]);
+        expect(focused(g)).toBe("3");
+    });
+
+    it("addRows() reports and focuses its own rows", () => {
+        const { g, added } = filtered();
+        g.setCellValueByKey("2", "score", 5);
+        g.addRows([{ id: 9, name: "x", score: 0 }], 1);
+        expect(ids(g)).toEqual([1, 9, 3]);
+        expect(focused(g)).toBe("9");
+        expect(added).toEqual([9]);
+    });
+
+    it("Ctrl+Delete takes the selected rows, and the focus goes to the one behind them", () => {
+        const { g } = filtered({
+            rows: rows(6).map((r) => ({ ...r, name: r.id === 1 ? "closed" : "open" })),
+        });
+        g.getRows()[0].name = "open";
+        g.selectRange(0, SCORE, 1, SCORE);
+        press(g, "Delete", { ctrlKey: true });
+        expect(ids(g)).toEqual([4, 5, 6]);
+        expect(focused(g)).toBe("4");
+    });
+
+    it("deleting all displayed rows does not bring others", () => {
+        const { g } = filtered();
+        g.selectRange(0, SCORE, 1, SCORE);
+        press(g, "Delete", { ctrlKey: true });
+        expect(ids(g)).toEqual([]);
+        expect(g.getRows().map((r) => r.id)).toEqual([2, 4]);
+        // Asked for again, they are there.
+        g.setRows(g.getRows());
+        expect(ids(g)).toEqual([2, 4]);
+    });
+
+    it("a sorted grid keeps its order, and rows that would be filtered away stay", () => {
+        const data = rows();
+        const g = grid({ rows: data, canDeleteRows: true, filters: [{ columnKey: "name", value: data.map((r) => r.name) }] });
+        g.setSort({ key: "score", direction: "desc" });
+        data[0].score = 99;
+        data[1].name = "gone";
+        g.focusCell(0, SCORE);
+        g.deleteRows(["4"]);
+        expect(ids(g)).toEqual([3, 2, 1]);
+        g.setSearchString("");
+        g.setSort({ key: "score", direction: "asc" });
+        expect(ids(g)).toEqual([3, 1]);
+    });
+
+    it("a row the host replaced in its array is shown as it is there", () => {
+        const { g, data } = filtered();
+        data[2] = { ...data[2], score: 33 };
+        g.addRows([{ id: 9, name: "x", score: 0 }]);
+        expect(ids(g)).toEqual([1, 3, 9]);
+        g.setCellValue(1, SCORE, 34);
+        expect(g.getRows()[2].score).toBe(34);
+    });
+
+    it("deleteRows() of a row above leaves the focus on its row", () => {
+        const g = grid();
+        g.focusCell(2, SCORE);
+        g.deleteRows(["1"]);
+        expect(focused(g)).toBe("3");
+    });
+});
+
+describe("rows and columns the grid adds or deletes × a host that changes them in the callback", () => {
+    const names = (g: AVGrid<any>) => g.getRows().map((r) => `${r.id}:${r.name}`);
+
+    it("a paste whose target goes while the grid grows writes nothing", () => {
+        const data = rows(3);
+        const g: AVGrid<Row> = grid({
+            rows: data,
+            canAddRows: true,
+            newRow: () => ({ id: 9 + g.getRows().length, name: "" }) as Row,
+            onAddRows: () => g.setRows(data.slice(0, 2)),
+        });
+        g.focusCell(2, NAME);
+        expect(g.pasteText("A\nB")).toBe(false);
+        expect(names(g).slice(0, 2)).toEqual(["1:Row 1", "2:Row 2"]);
+        expect(names(g).join()).not.toMatch(/A|B/);
+    });
+
+    it("the same for a column that is hidden", () => {
+        const g: AVGrid<Row> = grid({
+            canAddColumns: true,
+            newColumn: (i) => ({ key: `x${i}` }),
+            onColumnsChange: (columns) => {
+                if (columns[1].hidden) return;
+                g.setColumns(columns.map((c, i) => (i === 1 ? { ...c, hidden: true } : c)));
+            },
+        });
+        const before = JSON.stringify(g.getRows());
+        g.focusCell(0, SCORE);
+        expect(g.pasteText("7\t8\t9")).toBe(false);
+        expect(JSON.stringify(g.getRows())).toBe(before);
+    });
+
+    it("the new row goes in front of the row it was asked for", () => {
+        const g: AVGrid<Row> = grid({
+            canAddRows: true,
+            onAddRows: () => g.setRows([{ id: 0, name: "Row 0", score: 0 }, ...g.getRows()]),
+        });
+        g.addRows([{ id: 9, name: "new", score: 0 }], 1);
+        expect(g.getRows().map((r) => r.id)).toEqual([0, 1, 9, 2, 3, 4]);
+        expect(g.getFocus()?.rowKey).toBe("9");
+    });
+
+    it("the rows onDeleteRows handed over stay, and the newest of a deleted one is reported", () => {
+        const deleted: Row[] = [];
+        const g: AVGrid<Row> = grid({
+            canDeleteRows: true,
+            onDeleteRows: () => g.setRows(g.getRows().map((r) => ({ ...r, name: r.name + "!" }))),
+            onDataChange: (e) => deleted.push(...e.deletedRows),
+        });
+        g.focusCell(1, NAME);
+        g.deleteRows(["2"]);
+        expect(names(g)).toEqual(["1:Row 1!", "3:Row 3!", "4:Row 4!"]);
+        expect(deleted.map((r) => r.name)).toEqual(["Row 2!"]);
+        expect(g.getFocus()?.rowKey).toBe("3");
+    });
+
+    it("the focus goes behind the deleted block when the callback has removed it already", () => {
+        const g: AVGrid<Row> = grid({
+            rows: rows(6),
+            onDeleteRows: (e) => g.setRows(g.getRows().filter((r) => !e.rows.includes(r))),
+        });
+        g.selectRange(1, NAME, 3, NAME);
+        g.deleteSelectedRows();
+        expect(g.getRows().map((r) => r.id)).toEqual([1, 5, 6]);
+        expect(g.getFocus()?.rowKey).toBe("5");
+    });
+
+    it("the columns onAddColumns and onDeleteColumns set stay", () => {
+        const widen = () => g.setColumns(g.getColumns().map((c) => ({ ...c, width: 200 })));
+        const g: AVGrid<Row> = grid({ onAddColumns: widen, onDeleteColumns: widen });
+        g.addColumns([{ key: "x", width: 50 }], 1);
+        expect(g.getColumns().map((c) => [c.key, c.width])).toEqual([
+            ["name", 200],
+            ["x", 50],
+            ["score", 200],
+        ]);
+        g.setColumns(g.getColumns().map((c) => ({ ...c, width: 50 })));
+        g.deleteColumns(["name"]);
+        expect(g.getColumns().map((c) => [c.key, c.width])).toEqual([
+            ["x", 200],
+            ["score", 200],
+        ]);
+    });
+});
+
+describe("a paste over the id × the other cells of the row", () => {
+    const idColumns: Column<Row>[] = [
+        { key: "id", width: 60 },
+        { key: "name", width: 60 },
+    ];
+
+    it("rowKey is the key the row has when the callback runs", () => {
+        const calls: string[] = [];
+        const events: string[] = [];
+        const g = grid({
+            columns: idColumns,
+            onEdit: (e) => void calls.push(`${e.rowKey}.${e.columnKey}`),
+            onDataChange: (e) =>
+                events.push(...e.edits.map((edit) => `${edit.rowKey}.${edit.columnKey}`)),
+        });
+        g.focusCell(0, 0);
+        g.pasteText("9\tX\n8\tY");
+        expect(calls).toEqual(["1.id", "9.name", "2.id", "8.name"]);
+        expect(events).toEqual(calls);
+    });
+
+    it("an id that is another row's by now does not check or delete both", () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const g = grid({ columns: idColumns, selectColumn: true });
+        g.setCellValue(0, 1, 3);
+        const { getRowKey } = g.model.options;
+        g.toggleSelected(getRowKey(g.getRows()[0]));
+        expect(g.getSelectedRows().map((r) => r.name)).toEqual(["Row 1"]);
+        g.deleteRows(g.getSelected());
+        expect(g.getRows().map((r) => r.name)).toEqual(["Row 2", "Row 3", "Row 4"]);
+        expect(warn).toHaveBeenCalledTimes(1);
+    });
+});

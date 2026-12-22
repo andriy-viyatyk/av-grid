@@ -418,6 +418,14 @@ export function isChromeColumn(column: { isStatusColumn?: boolean }): boolean {
     return column.isStatusColumn === true;
 }
 
+/** Can a value be entered into this column, in a grid that is editable? Not into chrome. */
+export function isEditableColumn(column: {
+    readonly?: boolean;
+    isStatusColumn?: boolean;
+}): boolean {
+    return !column.readonly && !isChromeColumn(column);
+}
+
 /** Length of the trailing `pinned: "right"` run — the engine's `stickyRight` count. */
 export function trailingPinnedRight(
     columns: readonly { pinned?: "left" | "right" }[],

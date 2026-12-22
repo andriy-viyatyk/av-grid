@@ -6,7 +6,6 @@
  * Traced from the reference's imports:
  * - `isNullOrUndefined` — avGridUtils.ts, useFilters.tsx
  * - `range`            — ColumnsModel.ts
- * - `toClipboard`      — CopyPasteModel.ts
  * - `memorize`         — avGridUtils.ts, RenderFlexGrid.tsx
  *
  * `debounce` moved to the engine package (`av-render-grid`, `core/debounce.ts`), its only user.
@@ -20,17 +19,6 @@ export const range = (from: number, to: number): number[] =>
     from <= to
         ? Array.from({ length: to - from + 1 }, (_, i) => from + i)
         : Array.from({ length: from - to + 1 }, (_, i) => to + i);
-
-/**
- * Write plain text to the system clipboard.
- *
- * Returns the promise rather than swallowing it (the reference ignored it) — the clipboard
- * API rejects when the document is not focused or permission is denied, and a copy that
- * silently did nothing is exactly the kind of failure that wastes an agent's debugging time.
- */
-export function toClipboard(text: string): Promise<void> {
-    return navigator.clipboard.writeText(text);
-}
 
 /**
  * Cache a function's results, keyed by a JSON serialization of its arguments.

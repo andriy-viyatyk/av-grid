@@ -533,12 +533,12 @@ export class CopyPasteModel<R> {
         const first = target.rows[0].index;
         const last = target.rows[target.rows.length - 1].index;
         if (single && first >= 0 && last >= 0) {
-            const { columns } = target;
-            this.model.models.focus.selectRange(
+            const { focus, write } = this.model.models;
+            focus.selectRange(
                 first,
-                columns[0].index,
+                write.resolveColumn(target.columns[0]).index,
                 last,
-                columns[columns.length - 1].index,
+                write.resolveColumn(target.columns[target.columns.length - 1]).index,
             );
         }
         return changed;
@@ -558,36 +558,60 @@ export class CopyPasteModel<R> {
         };
     }
 
-    /** The one selected cell, grown to the size of the clipboard as far as the grid allows. */
+    /**
+     * The one selected cell, grown to the size of the clipboard as far as the grid allows: the rows and
+     * columns from there on that are on display now, and the ones added for this paste. Nothing else,
+     * because adding them runs host code, and the values must not go where the user saw no target.
+     */
     private growToFit(
         selected: CellBlock<R>,
         rowCount: number,
         colCount: number,
     ): CellBlock<R> | undefined {
-        const { structure, write } = this.model.models;
-        const { rows, columns } = this.withoutChrome(selected);
-        if (!columns.length) return undefined;
-        const [row] = rows;
-        const col = (): number => write.resolveColumn(columns[0]).index;
+        const { rows: rowsModel, structure, write } = this.model.models;
+        const [row] = selected.rows;
+        const [column] = this.withoutChrome(selected).columns;
+        const isThere = (): boolean => row.index >= 0 && write.resolveColumn(column).index >= 0;
         // Removed or hidden while the clipboard was being read.
-        if (row.index < 0 || col() < 0) return undefined;
+        if (!column || !isThere()) return undefined;
+
+        const col = write.resolveColumn(column).index;
+        const { rows, columns } = write.block(
+            [row.index, row.index + rowCount - 1],
+            [col, col + colCount - 1],
+        );
+        const keys = new Set(columns.map((c) => c.key));
 
         // Grow to fit, when the grid is allowed to. Both are done before a single value is
         // written, so the write that follows sees its final bounds and the whole paste is one
         // structural change rather than one per overflowing row.
-        const missingRows = row.index + rowCount - this.model.data.rows.length;
-        if (missingRows > 0 && structure.canAddRows) {
-            structure.addBlankRows(missingRows, undefined, false);
+        const untrack = rowsModel.track(rows);
+        try {
+            const missingRows = rowCount - rows.length;
+            if (missingRows > 0 && structure.canAddRows) {
+                // Into the tracked list, so the new ones are followed too.
+                for (const added of structure.appendBlankRows(missingRows)) rows.push(added);
+            }
+            const missingColumns = colCount - columns.length;
+            if (missingColumns > 0 && structure.canAddColumns) {
+                for (const added of structure.addBlankColumns(missingColumns)) {
+                    keys.add(String(added.key));
+                }
+            }
+        } finally {
+            untrack();
         }
-        const missingColumns = col() + colCount - this.model.data.columns.length;
-        if (missingColumns > 0 && structure.canAddColumns) {
-            structure.addBlankColumns(missingColumns);
-        }
+        // Or removed or hidden by the callbacks of that.
+        if (!isThere()) return undefined;
 
-        return write.block(
-            [row.index, row.index + rowCount - 1],
-            [col(), col() + colCount - 1],
-        );
+        return {
+            rows,
+            // In the order they are in now: a new one goes in front of those pinned to the right.
+            columns: this.model.data.columns.flatMap((c, index) => {
+                const key = String(c.key);
+                return keys.has(key) ? [{ key, index }] : [];
+            }),
+        };
     }
 
     // -----------------------------------------------------------------------

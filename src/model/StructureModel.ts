@@ -31,8 +31,9 @@
  *    never where the user put it — and a filtered grid drops it outright, so the user clicks
  *    *add row* and nothing appears. `freezeRows()` holds the order until the sort,
  *    the search or a filter changes.
- * 2. **The index is a display index.** Everything public in this library counts displayed rows;
- *    `sourceIndex` translates once, at the boundary.
+ * 2. **The index is a display index**, and it is good for one moment. Everything public in this library
+ *    counts displayed rows, and `onAddRows` may change them. So the place is the row that is there, and
+ *    the new rows are `RowRef`s: what comes after asks those, and never counts from the index again.
  * 3. **A deleted row is deselected.** Its key would otherwise sit in the checkbox selection
  *    matching nothing, and `getSelected().length` would stop agreeing with
  *    `getSelectedRows().length`.
@@ -84,75 +85,89 @@ export class StructureModel<R> {
      *
      * Returns the rows that were inserted — empty when `onAddRows` refused them.
      */
-    addRows = (rows: R[], index?: number, withFocus = false, provisional = false): R[] => {
+    addRows = (rows: R[], index?: number, withFocus = false): R[] => {
         if (!rows.length) return [];
+        return this.addRefs(rows, index, withFocus, false).length ? rows : [];
+    };
+
+    /** `addRows`, answered with where the rows are now. Track them before host code runs again. */
+    private addRefs(
+        rows: R[],
+        index: number | undefined,
+        withFocus: boolean,
+        provisional: boolean,
+    ): RowRef<R>[] {
         return this.model.models.changes.action("addRows", () =>
             this.insertRows(rows, index, withFocus, provisional),
         );
-    };
+    }
 
     private insertRows(
         rows: R[],
         index: number | undefined,
         withFocus: boolean,
         provisional: boolean,
-    ): R[] {
-        const { changes } = this.model.models;
-        const displayed = this.model.data.rows;
-        const at =
-            index === undefined
-                ? displayed.length
-                : Math.max(0, Math.min(index, displayed.length));
+    ): RowRef<R>[] {
+        const { changes, focus, rows: rowsModel } = this.model.models;
+        const count = this.model.data.rows.length;
+        let at = index === undefined ? count : Math.max(0, Math.min(index, count));
 
         const event: AddRowsEvent<R> = { rows, index: at };
         if (provisional) event.provisional = true;
-        if (this.model.options.onAddRows?.(event) === false) return [];
-
-        this.model.models.rows.freezeRows();
-
-        const source = [...this.model.options.rows];
-        source.splice(this.sourceIndex(at), 0, ...rows);
-        this.model.options.rows = source;
-
-        // Frozen rows are maintained through this event by `RowsModel`, which splices them in
-        // at the same display index; unfrozen ones are recomputed by `updateRows` below.
-        this.model.events.onRowsAdded.send({ rows, insertIndex: at });
-        this.model.models.rows.updateRows();
-        // The grid's own blank row is not data yet. `newRowWritten` reports it when it is.
-        if (changes.recording && !provisional) {
-            changes.rowsAdded(this.model.models.rows.refs(at, at + rows.length - 1));
+        // In front of the row that is there now, wherever the callback puts it. At the end is at the end.
+        const behind = rowsModel.refs(at);
+        const untrackBehind = rowsModel.track(behind);
+        try {
+            if (this.model.options.onAddRows?.(event) === false) return [];
+        } finally {
+            untrackBehind();
         }
+        const countNow = this.model.data.rows.length;
+        if (!behind.length) at = countNow;
+        else at = behind[0].index < 0 ? Math.min(at, countNow) : behind[0].index;
 
-        if (withFocus) {
-            this.model.models.focus.focusNewRows(
-                at,
-                rows.length,
-                this.model.models.focus.focus,
-            );
-            this.model.renderModel?.scrollToRow(
-                this.model.dataRowToGridRow(at + rows.length - 1),
-            );
+        // The callback has filled the rows in by now, their key too.
+        const { getRowKey } = this.model.options;
+        const refs = rows.map((row, i): RowRef<R> => ({
+            row,
+            key: getRowKey(row),
+            index: at + i,
+            gone: false,
+        }));
+        const untrack = rowsModel.track(refs);
+        try {
+            // The grid's own blank row is not data yet. `newRowWritten` reports it when it is.
+            if (!provisional) changes.rowsAdded(refs);
+            rowsModel.insertRows(refs, at);
+
+            const last = refs[refs.length - 1];
+            if (withFocus && last && refs[0].index >= 0 && last.index >= 0) {
+                focus.focusNewRows(refs[0].index, last.index, focus.focus);
+                this.model.renderModel?.scrollToRow(this.model.dataRowToGridRow(last.index));
+            }
+        } finally {
+            untrack();
         }
-
-        return rows;
+        return refs;
     }
 
     /** Insert `count` blank rows, built by `options.newRow`. */
-    addBlankRows = (
-        count = 1,
-        index?: number,
-        withFocus = true,
-        provisional = false,
-    ): R[] => {
-        if (count < 1) return [];
-        const displayed = this.model.data.rows;
-        const at = index === undefined ? displayed.length : index;
+    addBlankRows = (count = 1, index?: number, withFocus = true): R[] =>
+        count < 1 ? [] : this.addRows(this.newRows(count, index), index, withFocus);
+
+    /**
+     * Blank rows at the end, for a paste that needs them. Fewer than asked for when the host refuses.
+     * As with `addRefs`: track them before host code runs again.
+     */
+    appendBlankRows = (count: number): RowRef<R>[] =>
+        this.addRefs(this.newRows(count), undefined, false, false);
+
+    private newRows(count: number, index = this.model.data.rows.length): R[] {
         const { newRow } = this.model.options;
-        const rows = newRow
-            ? Array.from({ length: count }, (_, i) => newRow(at + i))
+        return newRow
+            ? Array.from({ length: count }, (_, i) => newRow(index + i))
             : this.blankRows(count);
-        return this.addRows(rows, index, withFocus, provisional);
-    };
+    }
 
     /**
      * One blank row at the end, as a side effect of navigating off it — ArrowDown or Tab past
@@ -161,24 +176,26 @@ export class StructureModel<R> {
      * Marked as *the* new row, and no second one is offered until it has been edited. Without
      * that, holding ArrowDown at the bottom of the grid manufactures a hundred empty rows,
      * which is the reference's guard and worth keeping.
+     *
+     * Returns where the row is, or `undefined` when there is none.
      */
-    addTrailingRow = (): R[] => {
-        if (!this.canAddRows) return [];
+    addTrailingRow = (): RowRef<R> | undefined => {
+        if (!this.canAddRows) return undefined;
         const { newRowKey, rows: displayed } = this.model.data;
         if (newRowKey !== undefined) {
             const index = this.displayIndexOfKey(newRowKey);
-            if (index >= 0 && !this.hostWroteNewRow(displayed[index])) return [];
+            if (index >= 0 && !this.hostWroteNewRow(displayed[index])) return undefined;
             this.keepNewRow(newRowKey);
         }
         this.addingTrailingRow = true;
         try {
-            const rows = this.addBlankRows(1, undefined, false, true);
-            if (rows.length) {
-                this.newRowReports = [];
-                this.model.data.newRowKey = this.model.options.getRowKey(rows[0]);
-                this.model.data.change();
-            }
-            return rows;
+            const [row] = this.addRefs(this.newRows(1), undefined, false, true);
+            // The host may have taken it away again, or replaced its object.
+            if (!row || row.index < 0) return undefined;
+            this.newRowReports = [];
+            this.model.data.newRowKey = row.key;
+            this.model.data.change();
+            return row;
         } finally {
             this.addingTrailingRow = false;
         }
@@ -275,48 +292,74 @@ export class StructureModel<R> {
 
     private removeRows(rowKeys: string[], withFocus: boolean, provisional: boolean): boolean {
         const keys = new Set(rowKeys);
-        const getRowKey = this.model.options.getRowKey;
+        const { getRowKey, onDeleteRows } = this.model.options;
+        const { changes, focus, rows: rowsModel, selected } = this.model.models;
+        const goes = (row: R): boolean => keys.has(getRowKey(row));
 
-        // One pass, not two: `getRowKey` is a host callback and the source array is however
-        // long the host's data is. Splitting it into "what goes" and "what stays" here means a
-        // 100k-row delete calls it 100k times rather than 200k.
-        const rows: R[] = [];
-        const kept: R[] = [];
-        for (const row of this.model.options.rows) {
-            (keys.has(getRowKey(row)) ? rows : kept).push(row);
+        const going = this.model.options.rows.filter(goes);
+        if (!going.length) return false;
+        const goingKeys = going.map(getRowKey);
+
+        // The focus goes to the row behind the ones that go, or to the last one before them.
+        const { minRow, minCol } = focus.selectedCount;
+        const next = withFocus ? this.nextStaying(minRow, goes) : [];
+        const untrack = rowsModel.track(next);
+        try {
+            const event: DeleteRowsEvent<R> = { rows: [...going], rowKeys: [...goingKeys] };
+            if (provisional) event.provisional = true;
+            if (onDeleteRows?.(event) === false) return false;
+
+            // Looked at again, because the callback may have handed over newer rows: those are the
+            // ones that stay, and the ones that go.
+            const gone = new Set(going);
+            const newer = new Map<string, R>();
+            const kept = this.model.options.rows.filter((row) => {
+                if (gone.has(row)) return false;
+                if (!goes(row)) return true;
+                gone.add(row);
+                newer.set(getRowKey(row), row);
+                return false;
+            });
+            for (const row of this.model.data.rows) {
+                if (!gone.has(row) && goes(row)) gone.add(row);
+            }
+
+            const { newRowKey } = this.model.data;
+            if (newRowKey && keys.has(newRowKey)) this.model.data.newRowKey = undefined;
+            if (changes.recording && !provisional) {
+                changes.rowsDeleted(
+                    going
+                        .map((row, i) => newer.get(goingKeys[i]) ?? row)
+                        // A blank row nobody was told about does not go either.
+                        .filter((_, i) => goingKeys[i] !== newRowKey),
+                    kept,
+                );
+            }
+            selected.deselect(rowKeys);
+            // An open editor on one of these rows is closed in here: its row is gone. One on any
+            // other row stays open.
+            rowsModel.removeRows(gone, kept);
+
+            if (withFocus) {
+                const left = this.model.data.rows.length;
+                const index = next.length ? next[0].index : -1;
+                if (!left) focus.clearFocus();
+                else focus.focusCell(index < 0 ? Math.min(minRow, left - 1) : index, minCol);
+            }
+        } finally {
+            untrack();
         }
-        if (!rows.length) return false;
-
-        const event: DeleteRowsEvent<R> = { rows, rowKeys: rows.map(getRowKey) };
-        if (provisional) event.provisional = true;
-        if (this.model.options.onDeleteRows?.(event) === false) return false;
-
-        // Read before the rows go, so the focus can land where the deleted block was.
-        const { minRow, minCol } = this.model.models.focus.selectedCount;
-
-        // An open editor on one of these rows is closed by `updateRows` below, which finds that
-        // its row is gone. An editor on any other row stays open.
-        this.model.options.rows = kept;
-        const { newRowKey } = this.model.data;
-        if (newRowKey && keys.has(newRowKey)) this.model.data.newRowKey = undefined;
-        // A blank row nobody was told about does not go either.
-        const { changes } = this.model.models;
-        if (changes.recording && !provisional) {
-            changes.rowsDeleted(
-                rows.filter((_, i) => event.rowKeys[i] !== newRowKey),
-            );
-        }
-        this.model.models.selected.deselect(rowKeys);
-        this.model.events.onRowsDeleted.send({ rowKeys });
-        this.model.models.rows.updateRows();
-
-        if (withFocus) {
-            const left = this.model.data.rows.length;
-            if (!left) this.model.models.focus.clearFocus();
-            else this.model.models.focus.focusCell(Math.min(minRow, left - 1), minCol);
-        }
-
         return true;
+    }
+
+    /** The displayed row at this index or behind it that stays, or else the last one before it. */
+    private nextStaying(index: number, goes: (row: R) => boolean): RowRef<R>[] {
+        const { rows } = this.model.data;
+        let at = index;
+        while (at < rows.length && goes(rows[at])) at++;
+        if (at >= rows.length) at = index - 1;
+        while (at >= 0 && goes(rows[at])) at--;
+        return this.model.models.rows.refs(at);
     }
 
     /**
@@ -363,21 +406,19 @@ export class StructureModel<R> {
     private insertColumns(columns: Column<R>[], index: number | undefined): Column<R>[] {
         const existing = this.model.options.columns;
         this.checkNewKeys(columns, existing);
-        // Unpinned columns cannot land inside the trailing `pinned: "right"` run — "append"
-        // means "after the last scrolling column", or the tail would silently stop being
-        // trailing. Columns that are themselves pinned right may go all the way to the end.
-        const limit = columns.every((c) => c.pinned === "right")
-            ? existing.length
-            : existing.length - trailingPinnedRight(existing);
-        const at =
-            index === undefined ? limit : Math.max(0, Math.min(index, limit));
+        const at = placeForColumns(columns, existing, index);
+        const behind = existing[at];
 
         if (this.model.options.onAddColumns?.({ columns, index: at }) === false) {
             return [];
         }
 
-        const next = [...existing];
-        next.splice(at, 0, ...columns);
+        // Read again: the callback may have changed the columns, and what it made of them stays. The
+        // new ones go in front of the column they were asked for, and only once.
+        const added = new Set(columns.map((c) => String(c.key)));
+        const next = this.model.options.columns.filter((c) => !added.has(String(c.key)));
+        const place = behind ? next.findIndex((c) => c.key === behind.key) : -1;
+        next.splice(placeForColumns(columns, next, place < 0 ? index : place), 0, ...columns);
         this.model.models.changes.columnsAdded(columns);
         this.model.models.columns.setColumns(next);
         this.model.update({ all: true });
@@ -428,9 +469,10 @@ export class StructureModel<R> {
             return false;
         }
 
+        // Read again: the callback may have changed the columns that stay.
         this.model.models.changes.columnsDeleted(columns);
         this.model.models.columns.setColumns(
-            existing.filter((c) => !keys.has(String(c.key))),
+            this.model.options.columns.filter((c) => !keys.has(String(c.key))),
         );
         this.model.update({ all: true });
         return true;
@@ -499,21 +541,6 @@ export class StructureModel<R> {
     // -----------------------------------------------------------------------
     // Internals
     // -----------------------------------------------------------------------
-
-    /**
-     * Where a display index falls in `options.rows`.
-     *
-     * `indexOf` is O(rows), which on 100k rows is a fraction of a millisecond and happens once
-     * per insert — as against keeping a permanent index that every sort and filter would have
-     * to maintain.
-     */
-    private sourceIndex(displayIndex: number): number {
-        const displayed = this.model.data.rows;
-        const source = this.model.options.rows;
-        if (displayIndex >= displayed.length) return source.length;
-        const at = source.indexOf(displayed[displayIndex]);
-        return at < 0 ? source.length : at;
-    }
 
     /**
      * Where a row key sits in the displayed rows, `-1` if it does not.
@@ -599,4 +626,20 @@ export class StructureModel<R> {
             return column;
         });
     }
+}
+
+/**
+ * Where new columns go. Unpinned columns cannot land inside the trailing `pinned: "right"` run:
+ * "append" means "after the last scrolling column", or the tail would silently stop being trailing.
+ * Columns that are themselves pinned right may go all the way to the end.
+ */
+function placeForColumns<R>(
+    columns: readonly Column<R>[],
+    existing: readonly Column<R>[],
+    index: number | undefined,
+): number {
+    const limit = columns.every((c) => c.pinned === "right")
+        ? existing.length
+        : existing.length - trailingPinnedRight(existing);
+    return index === undefined ? limit : Math.max(0, Math.min(index, limit));
 }

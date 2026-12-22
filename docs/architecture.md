@@ -77,7 +77,7 @@ av-grid/
             WriteModel.ts        ← every write into a cell: one batch, its cells named before the first value
             ChangeModel.ts       ← what changed and who changed it: `onDataChange`, once per action
             ColumnsModel.ts      ← visible columns, resize, reorder
-            RowsModel.ts         ← filter → sort pipeline; holding the order during an edit; `RowRef`, a row remembered across changes
+            RowsModel.ts         ← filter → sort pipeline; holding the order during an edit; rows the grid adds and deletes; `RowRef`, a row remembered across changes
             RowCarry.ts          ← which row of a new row set is the row known before
             FiltersModel.ts      ← which filters are applied, and their persistence
             SortColumnModel.ts   ← sort state and its comparator

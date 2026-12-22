@@ -1,6 +1,6 @@
 # av-grid — Implementation Plan 20: phase 24
 
-Tasks 66–77 have shipped, through 2.15.1. Tasks 78–85 go out together as 2.16.0. This plan holds the
+Tasks 66–77 have shipped, through 2.15.1. Tasks 78–86 go out together as 2.16.0. This plan holds the
 standing rules and the open questions, and is where the next task is written. What was decided before and
 still binds is in [`docs/decisions.md`](../docs/decisions.md): read its section before you start.
 
@@ -41,6 +41,7 @@ still binds is in [`docs/decisions.md`](../docs/decisions.md): read its section 
 | 83 | Code review 2026-12-22, step 8: keyboard, IME and accessibility. Tab leaves the grid, an input method keeps its keys, the focused cell is announced; and the open low bugs | ✅ Implemented — for 2.16.0 |
 | 84 | Code review 2026-12-22, step 7: the API for consumers. `onDataChange`, the column layout as data, access by key, `getCellAt`, `menuIcons`, `followTail`, and a filter that outlives its column | ✅ Implemented — for 2.16.0 |
 | 85 | Code review 2026-12-22, step 5: documents and package. Every document against the code, a changelog, the decisions in one place, `applyCellStyle`, and types that resolve in Node | ✅ Implemented — for 2.16.0 |
+| 86 | The last look at the data half before the release: the grid's own inserts and deletes move no other row, `onDataChange` says what the data holds, and `rowKey` is the key of the moment | ✅ Implemented — for 2.16.0 |
 
 ## Task 77 — the engine as its own package
 
@@ -535,6 +536,31 @@ own: `import` and `require` in Node, a Vite build (one engine, the stylesheet ke
 `bundler`, `node16` and `nodenext`. In headless Edge: all seventeen examples, the first example of each README,
 and the JavaScript blocks of the three references, run one by one.
 
+## Task 86 — the last look at the data half before the release
+
+What a second reading of tasks 78–85 found, before anything of them was published. Most of it was about two of
+those steps together: rows may appear while the order is held (79), and a step that adds rows went on counting
+from the index it had begun with.
+
+| Part | What it is now |
+|---|---|
+| `RowsModel.insertRows`, `removeRows` | The grid's own rows come and go without the pipeline. Every other displayed row stays where it is, whatever was changed in place before. That was so in 2.15.1 for an insert, through two internal events, which are gone |
+| `StructureModel` | The place of an insert is the row that is there, not an index, so `onAddRows` may change the rows. The new rows are `RowRef`s, and the focus, the scroll, `addedRows` and a paste that grows ask those. A delete looks at the rows again after `onDeleteRows`, and the focus goes to the row behind the deleted ones. The same for columns: what `onAddColumns` and `onDeleteColumns` have set stays |
+| `CopyPasteModel.growToFit` | The target is the cells on display when the paste begins and the ones added for it. When the selected cell itself goes meanwhile, nothing is written |
+| `GridInteractions` | A pressed checkbox is followed while the focus leaves another cell, which may take the blank row away from above it |
+| `ChangeModel` | Every list of `onDataChange` is read from the data when the event is sent |
+| `WriteModel` | `rowKey` is asked for per cell. A written `id` is checked for repeats, once per batch and only when that column was in it |
+| `RowsModel.followRows` | The row that is being answered comes from its `RowRef`. A host that replaces its rows in `onEdit` paid a pass over all rows for every pasted cell |
+| `FiltersModel` | A stored option is written with `packValue`. The marks for dates are gone |
+| `isEditableColumn`, `WriteModel.canEdit` | The one answer to "may this column be edited" |
+
+**Verified:** typecheck, the full suite, the build. Over 6,000 random runs of edits, pastes, inserts and deletes in
+several kinds of host, among them 3,000 in which rows are changed in place before each step and the displayed
+rows, the focus and the written cells are compared with what the step was asked to do.
+
+**Not done:** positions of deleted rows and columns in the event. A host that wants them back in place needs a
+copy of its rows, and the documents say so.
+
 ## Decision log
 
 | Decision | Why | Cost / notes |
@@ -661,6 +687,10 @@ and the JavaScript blocks of the three references, run one by one.
 | 85.4 — a sort of a column that is gone is accepted while the grid has it. The options hold the sort now, as they hold the filters | The rule for filters, and one place to ask what is held | — |
 | 85.5 — the declarations are completed after `tsc`, not written with extensions in the source | The sources are bundled and need none. A `.d.cts` has to be made anyway | 58 and 14 more files in the packages |
 | 85.6 — links from a shipped page to a file that is not shipped are URLs | They are dead in `node_modules` otherwise | Checked by `src/docs.test.ts` |
+| 86.1 — a delete does not filter and sort either, as an insert never did | One rule for both, and the row the focus goes to is still there. 2.15.1 ran the pipeline | A row changed in place waits for `setRows()` or the next sort, search or filter, as it does without the delete |
+| 86.2 — a paste whose selected cell goes while the grid grows writes nothing | The rows that were added for it are not what the user pointed at | They stay, and are reported |
+| 86.3 — `rowKey` is the key of the moment, in `onDataChange` too | A host that goes through the edits in order finds every row | 2.15.1 did so in `onEdit` |
+| 86.4 — a repeated `id` is looked for when that column is written | Until the next `setRows()` one checkbox would check two rows | A row that was checked under the plain `id` is not checked any more, as after `setRows()` |
 
 ## Open questions carried forward
 

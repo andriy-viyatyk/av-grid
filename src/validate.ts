@@ -304,7 +304,7 @@ export function inferGetRowKey<R>(rows: readonly R[]): (row: R) => string {
         );
     };
     check(rows);
-    inferredKeys.set(getRowKey, { check, idOf: propertyKey });
+    inferredKeys.set(getRowKey, { check, property, idOf: propertyKey });
     return getRowKey;
 }
 
@@ -316,6 +316,7 @@ const inferredKeys = new WeakMap<
     object,
     {
         check: (rows: readonly any[], force?: boolean) => void;
+        property?: string;
         /** The `id` the key was read from, before repeated ones are told apart. */
         idOf?: (row: any) => string;
     }
@@ -333,6 +334,11 @@ export function recheckInferredRowKey<R>(
     const inferred = inferredKeys.get(getRowKey);
     inferred?.check(rows, force);
     return inferred !== undefined;
+}
+
+/** The property an inferred key is read from. `undefined` for a host's own `getRowKey`. */
+export function inferredKeyProperty<R>(getRowKey: (row: R) => string): string | undefined {
+    return inferredKeys.get(getRowKey)?.property;
 }
 
 /**
@@ -998,7 +1004,7 @@ export function validateColumnState(state: unknown): readonly ColumnState[] {
         const isWidth =
             typeof width === "string"
                 ? /^\d+(\.\d+)?%$/.test(width)
-                : typeof width === "number" && width > 0 && width < Infinity;
+                : typeof width === "number" && width >= 0 && width < Infinity;
         if (width !== undefined && !isWidth) {
             fail(
                 `${where}: the width of "${item.key}" must be a number of pixels or a percentage ` +

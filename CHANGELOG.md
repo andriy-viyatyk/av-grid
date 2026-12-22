@@ -47,7 +47,13 @@ a step of a column resize in a sorted grid about 1 ms, from 47 ms or more; a fil
 - A stored filter on text that looks like a date hid every row after a reload.
 - Changing `columns` and `rows` in one call threw. In React that took the page down, and passing
   `onColumnsChange` back as `columns` looped.
-- Deleting one row deleted every row with the same `id`.
+- Deleting one row deleted every row with the same `id`. An `id` typed into a cell that another row has already
+  made one checkbox check both.
+- A press on a checkbox flipped the one in the next row, when it took an untouched blank row above it away.
+- `deleteRows()` of a row above the focused one moved the focus to the next row.
+- Rows or columns that you set inside `onDeleteRows`, `onAddColumns` or `onDeleteColumns` were replaced by the
+  ones from before. After a `setRows()` inside `onAddRows` the new row could be in another place.
+- A filter by a `bigint` was not stored, and one by `NaN` found nothing.
 - An input method lost its `Enter`, `Tab` and arrows to the grid, and its first letter.
 - The arrow keys in a pinned column scrolled sideways.
 - `--avg-tree-indent` had no effect.
@@ -72,6 +78,9 @@ What you may notice without changing your code.
 - A value its `displayFormat` cannot read, `"n/a"` in a date column, is shown. The cell was empty. `"2026-01-02"`
   shows that day in every time zone.
 - A column with values of several types sorts by type: missing, number, date, text, boolean.
+- The search and the text filter look at a `Date` in a column without a format as the cell shows it: `1/2/2024`
+  finds it, and `jan` does not any more.
+- The text `"0"` in a `"boolean"` column is false, as `"false"` and `"no"` are, and so is `gridBoolean("0")`.
 
 **Callbacks**
 
@@ -110,6 +119,8 @@ What you may notice without changing your code.
 - Rows that share an `id` the grid chose as the key get different keys, with a warning. Pass `getRowKey`.
 - `setColumns(getColumns())` no longer searches and filters again when only something *behind* a column's
   function changed. Use `setRows(getRows())`.
+- Deleting rows no longer sorts and filters the others again. A row you changed in place keeps its place until
+  `setRows()` or the next sort, search or filter.
 - A filter or a sort whose column is not in the grid is accepted back by `setFilters()` and `setSort()`. It
   threw. Both stay until you clear them.
 - Filters stored by this version are not read by an older one.
@@ -123,6 +134,7 @@ What you may notice without changing your code.
 **Types**
 
 - `DisplayFormat` no longer has `date:…` and `utcToLocal:…`, which drew empty cells. Use `formatValue`.
+- `grid.model.events` no longer has `onRowsAdded` and `onRowsDeleted`. Use `onDataChange`.
 - `InvalidEditEvent.reason` is required, which matters to code that builds such an event, a test for example.
 - `PAINT_PATH_CALLBACK_KEYS` has `onDataChange`. An adapter of your own installs a proxy for it only when the
   host passes one.

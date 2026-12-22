@@ -976,6 +976,7 @@ export interface CellEditEvent<R = any> {
     row: R;
     column: Column<R>;
     columnKey: string;
+    /** The key the row has now. A paste that has just written the key itself goes on with the new one. */
     rowKey: string;
     /** Index into the currently displayed rows. */
     rowIndex: number;
@@ -1096,9 +1097,10 @@ export interface DataChangeEvent<R = any> {
     source: ChangeSource;
     /**
      * The cells whose value is another one now, in the order they were written. `value` is what the
-     * cell holds. As in `onEdit`, `rowKey` and the indices are those from before the write.
+     * cell holds. As in `onEdit`, `rowKey` and the indices are those from just before the write.
      */
     edits: CellEditEvent<R>[];
+    /** In the order of the grid. */
     addedRows: R[];
     deletedRows: R[];
     addedColumns: Column<R>[];

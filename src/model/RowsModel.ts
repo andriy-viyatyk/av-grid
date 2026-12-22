@@ -31,6 +31,12 @@
  * In between, `setRows()` is still a new row set: rows that are gone go, new ones appear, and the
  * ones that stay keep their place. See `steadyRows`.
  *
+ * ### Rows the grid adds and deletes itself
+ *
+ * `insertRows` and `removeRows` do not run the pipeline. Exactly those rows come or go, and every other
+ * one stays where it is, whatever was changed in place since the pipeline last ran: a row that nobody
+ * asked for would move the ones behind it, in the middle of a step that names rows.
+ *
  * ### Rows remembered across a change
  *
  * An open editor, a paste and a cut waiting for the clipboard all remember rows while host code
@@ -88,7 +94,6 @@ export class RowsModel<R> {
     constructor(model: AVGridModel<R>) {
         this.model = model;
         this.model.data.onChange.subscribe(this.onDataChange);
-        this.model.events.onRowsAdded.subscribe(this.onRowsAdded);
     }
 
     /** +1 for the header (grid row 0), + the footer rows pinned after the data. */
@@ -137,18 +142,22 @@ export class RowsModel<R> {
     };
 
     private startFreeze(): void {
-        if (this.model.data.rowsFrozen) return;
-
-        const { searchString, filters } = this.model.options;
-        const sort = this.model.state.get().sort;
-        // Nothing rearranges the rows, so there is nothing to freeze. The external flags are not
-        // asked: `steadyRows` leaves an order that is the host's alone.
-        if (!sort && !searchString?.length && !filters?.length) return;
+        if (this.model.data.rowsFrozen || !this.rearranges) return;
 
         this.rememberSource();
         this.model.data.rowsFrozen = true;
         this.model.data.change();
         this.model.update({ rows: [0] });
+    }
+
+    /**
+     * Does anything come between the host's rows and the displayed ones? If not they are the same
+     * array, and there is no order to hold. The external flags are not asked: `steadyRows` leaves an
+     * order that is the host's alone.
+     */
+    private get rearranges(): boolean {
+        const { searchString, filters } = this.model.options;
+        return Boolean(this.model.state.get().sort || searchString?.length || filters?.length);
     }
 
     /**
@@ -231,45 +240,62 @@ export class RowsModel<R> {
         }
     };
 
-    /** Point every tracked reference at where its row is now. */
-    private followRows(carry: RowCarry<R> | undefined): void {
+    /**
+     * Point every tracked reference at where its row is now. `find` answers what has become of a row,
+     * `undefined` when it is gone. `rebuilt` says that this is a new row set, where another object with
+     * the same key in the same place is the same row.
+     */
+    private followRows(find: (row: R) => R | undefined, rebuilt: boolean): void {
         if (!this.tracked.size) return;
 
         const { getRowKey } = this.model.options;
         const shown = this.model.data.rows;
-        // Only the row being answered may be told by its position: writing into a row on weaker
-        // evidence is the bug this exists to prevent.
-        const trusted = new Set<R>();
-        if (this.answering !== undefined) trusted.add(this.answering);
+        const { answering } = this;
+        let answered: RowRef<R> | undefined;
+        // One row is looked for. For more of them it pays to write down where all are.
+        let lookups = 0;
         let places: Map<R, number> | undefined;
+        const placeOf = (row: R): number => {
+            if (++lookups <= 2) return shown.indexOf(row);
+            places ??= new Map(shown.map((r, i) => [r, i]));
+            return places.get(row) ?? -1;
+        };
 
         for (const { refs } of this.tracked) {
             for (const ref of refs) {
                 if (ref.gone) continue;
+                if (ref.row === answering) answered = ref;
 
                 const here = shown[ref.index];
                 if (here !== ref.row) {
-                    if (here !== undefined && getRowKey(here) === getRowKey(ref.row)) {
+                    const moved = rebuilt ? -1 : placeOf(ref.row);
+                    if (moved >= 0) {
+                        ref.index = moved;
+                    } else if (
+                        rebuilt &&
+                        here !== undefined &&
+                        getRowKey(here) === getRowKey(ref.row)
+                    ) {
                         ref.row = here;
                     } else {
-                        const now = carry ? carry.find(ref.row, trusted) : ref.row;
+                        const now = find(ref.row);
                         if (now === undefined) {
                             ref.gone = true;
                             ref.index = -1;
                             continue;
                         }
-                        places ??= new Map(shown.map((row, i) => [row, i]));
                         ref.row = now;
-                        ref.index = places.get(now) ?? -1;
+                        ref.index = placeOf(now);
                     }
                 }
                 ref.key = getRowKey(ref.row);
             }
         }
 
-        if (this.answering !== undefined) {
-            this.answering = carry?.find(this.answering, trusted) ?? this.answering;
-        }
+        // A batch follows the row it is writing, so its reference has the answer already. To ask
+        // `find` would read all rows, once per pasted cell.
+        if (answered) this.answering = answered.row;
+        else if (answering !== undefined) this.answering = find(answering) ?? answering;
     }
 
     private carryInto(source: readonly R[], before: readonly R[]): RowCarry<R> {
@@ -337,11 +363,26 @@ export class RowsModel<R> {
         }
         rows ??= this.sort(this.filter(source));
 
+        // Only the row being answered may be told by its position: writing into a row on weaker
+        // evidence is the bug this exists to prevent.
+        const trusted = new Set<R>();
+        if (this.answering !== undefined) trusted.add(this.answering);
+        this.show(rows, (row) => (carry ? carry.find(row, trusted) : row), true);
+    };
+
+    /** Display these rows, and tell everybody who has to know. The options hold the host's already. */
+    private show(
+        rows: readonly R[],
+        find: (row: R) => R | undefined,
+        rebuilt: boolean,
+    ): void {
         const changed = rows !== this.model.data.rows;
         this.model.data.rows = rows;
-        this.followRows(carry);
+        this.followRows(find, rebuilt);
         this.lastSource =
-            this.model.data.rowsFrozen || this.tracked.size ? source.slice() : undefined;
+            this.model.data.rowsFrozen || this.tracked.size
+                ? this.model.options.rows.slice()
+                : undefined;
         this.model.data.change();
         this.model.update({ all: true });
 
@@ -352,7 +393,70 @@ export class RowsModel<R> {
         if (changed && this.model.renderModel && this.model.data.rows === rows) {
             this.model.options.onVisibleRowsChange?.(rows);
         }
+    }
+
+    // -----------------------------------------------------------------------
+    // Rows the grid adds and deletes itself
+    // -----------------------------------------------------------------------
+
+    /**
+     * Put new rows in at a display index, and in front of the same row in the host's array. The order
+     * is held from here on: sorted and filtered, a blank row would be anywhere but where it was put.
+     *
+     * The references are of the new rows, with the indices they will have. The caller tracks them.
+     */
+    insertRows = (refs: readonly RowRef<R>[], at: number): void => {
+        this.freezeRows();
+        const rows = refs.map((ref) => ref.row);
+        const source = this.model.options.rows;
+        const { shown, find } = this.shownIn(source);
+        // A row that is displayed and not in the array any more says nothing about the place in it.
+        const before = at < shown.length ? source.indexOf(shown[at]) : -1;
+        this.applyOwnChange(
+            withRows(source, before < 0 ? source.length : before, rows),
+            withRows(shown, at, rows),
+            find,
+        );
     };
+
+    /** Take these rows out. `kept` is the host's array without them. */
+    removeRows = (gone: ReadonlySet<R>, kept: readonly R[]): void => {
+        const { shown, find } = this.shownIn(kept, gone);
+        this.applyOwnChange(kept, shown, (row) => (gone.has(row) ? undefined : find(row)));
+    };
+
+    private applyOwnChange(
+        source: readonly R[],
+        shown: readonly R[],
+        find: (row: R) => R | undefined,
+    ): void {
+        this.model.options.rows = source;
+        this.checkRowKeys();
+        if (this.model.data.rowsFrozen) this.pipelineSkipped = true;
+        try {
+            this.show(this.rearranges ? shown : source, find, false);
+        } finally {
+            this.model.models.editing.settle();
+        }
+    }
+
+    /**
+     * The displayed rows as they are in `source`, without the ones that are `gone`. All others, in
+     * their order: only an object the host has replaced in its own array, without a `setRows()`, is
+     * another one.
+     */
+    private shownIn(
+        source: readonly R[],
+        gone?: ReadonlySet<R>,
+    ): { shown: readonly R[]; find: (row: R) => R } {
+        const none: ReadonlySet<R> = new Set();
+        const carry = new RowCarry<R>([], source, this.model.options.getRowKey, none);
+        const find = (row: R): R => carry.find(row, none) ?? row;
+        const { rows } = this.model.data;
+        if (!this.rearranges) return { shown: rows, find };
+        const staying = gone ? rows.filter((row) => !gone.has(row)) : rows;
+        return { shown: staying.map(find), find };
+    }
 
     /**
      * The displayed rows while the order is held, or `undefined` when not one of them is left.
@@ -513,26 +617,11 @@ export class RowsModel<R> {
             this.model.requestRepaint();
         }
     };
+}
 
-    /**
-     * While frozen, added rows are placed by hand — the pipeline is not going to re-run and
-     * put them anywhere. At the display index the caller asked for, so a row inserted in the
-     * middle of a sorted grid appears where it was inserted rather than at the end.
-     *
-     * Deleted rows need no such help: `steadyRows` finds that they are gone.
-     */
-    private onRowsAdded = ({
-        rows,
-        insertIndex,
-    }: {
-        rows: R[];
-        insertIndex?: number;
-    }): void => {
-        if (!this.model.data.rowsFrozen) return;
-        const next = [...this.model.data.rows];
-        next.splice(insertIndex ?? next.length, 0, ...rows);
-        this.model.data.rows = next;
-    };
+/** A copy with more rows in it. Not `splice(…, ...rows)`: a call takes only so many arguments. */
+function withRows<R>(list: readonly R[], at: number, rows: readonly R[]): R[] {
+    return [...list.slice(0, at), ...rows, ...list.slice(at)];
 }
 
 function sameItems(a: readonly unknown[], b: readonly unknown[]): boolean {

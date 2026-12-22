@@ -445,17 +445,17 @@ export class FocusModel<R> {
      * nowhere, which reads as the add having failed.
      */
     focusNewRows = (
-        startIndex: number,
-        count: number,
+        firstIndex: number,
+        lastIndex: number,
         oldFocus?: CellFocus<R>,
     ): void => {
         const fallback =
             this.model.models.columns.firstEditable?.index ??
             this.model.data.columns.findIndex((c) => !isChromeColumn(c));
         this.selectRange(
-            startIndex,
+            firstIndex,
             oldFocus?.selection?.colStart ?? Math.max(0, fallback),
-            startIndex + count - 1,
+            lastIndex,
             oldFocus?.selection?.colEnd ?? Math.max(0, fallback),
         );
     };
@@ -755,9 +755,12 @@ export class FocusModel<R> {
         });
 
         if (options?.withScroll) {
+            // Where it is by now: a blank row the focus has left may have gone from above it.
+            const { focusRow, focusCol } = this.ranges;
+            if (focusRow < 0) return;
             void this.model.renderModel?.scrollTo(
-                this.model.dataRowToGridRow(rowIndex),
-                colIndex,
+                this.model.dataRowToGridRow(focusRow),
+                focusCol,
             );
         }
     }
@@ -907,12 +910,14 @@ export class FocusModel<R> {
          *
          * The three navigation keys that can do it are the reference's, and the shape is the
          * one thing worth calling out: the grid grows *first*, then the ordinary movement below
-         * runs against the new bounds. Trying to move and then grow gets the clamping wrong.
+         * runs against the new bounds. Trying to move and then grow gets the clamping wrong. It
+         * goes on from the row above the new one, wherever the host's callbacks have left that.
          */
-        const growRow = (): boolean => {
-            if (!this.model.models.structure.addTrailingRow().length) return false;
+        const growRow = (): void => {
+            const newRow = this.model.models.structure.addTrailingRow();
+            if (!newRow) return;
             lastRow = this.model.data.rows.length - 1;
-            return true;
+            rowIndex = newRow.index - 1;
         };
 
         if (e.key === "Tab") {

@@ -36,7 +36,7 @@
 
 import { columnDisplayText, readsAsRendered } from "./cellValue";
 import { columnState, withColumnState } from "./columnState";
-import { isChromeColumn, isPinnedLeft, sortAsList } from "./gridUtils";
+import { isPinnedLeft, sortAsList } from "./gridUtils";
 import { GroupHeader } from "./view/GroupHeader";
 import { AVGridModel } from "./model/AVGridModel";
 import {
@@ -1016,7 +1016,7 @@ export class AVGrid<R = any> {
         const edit = this.model.models.editing.edit;
         const sortList = sortAsList(this.model.state.get().sort);
         const { getColumnWidth } = this.model.models.columns;
-        const editable = Boolean(this.model.options.editable);
+        const { canEdit } = this.model.models.write;
 
         return {
             version: AVGrid.version,
@@ -1035,8 +1035,7 @@ export class AVGrid<R = any> {
                     align: column.align,
                     sorted: sortList.find((s) => s.key === key)?.direction,
                     filtered: this.model.models.filters.isFiltered(key),
-                    editable:
-                        editable && !column.readonly && !isChromeColumn(column),
+                    editable: canEdit(column),
                     isStatusColumn: column.isStatusColumn,
                     pinned: column.pinned ?? (isPinnedLeft(column) ? "left" : undefined),
                     hasRender: Boolean(column.render),

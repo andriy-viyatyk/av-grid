@@ -10,7 +10,7 @@
 
 import { minColumnWidth } from "av-render-grid";
 import { range } from "../core/utils";
-import { columnsEqual, gatherByGroup, isChromeColumn, isPinnedLeft, trailingPinnedRight } from "../gridUtils";
+import { columnsEqual, gatherByGroup, isChromeColumn, isEditableColumn, isPinnedLeft, trailingPinnedRight } from "../gridUtils";
 import type { Column } from "../types";
 import { createSelectColumn } from "../view/SelectColumn";
 import type { AVGridModel } from "./AVGridModel";
@@ -46,9 +46,7 @@ export class ColumnsModel<R> {
 
     /** The first column an edit can land in — skips read-only and chrome columns. */
     get firstEditable(): { col: Column<R>; index: number } | undefined {
-        const index = this.model.data.columns.findIndex(
-            (c) => !c.readonly && !isChromeColumn(c),
-        );
+        const index = this.model.data.columns.findIndex(isEditableColumn);
         return index === -1
             ? undefined
             : { col: this.model.data.columns[index], index };

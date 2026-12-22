@@ -343,14 +343,22 @@ export class GridInteractions<R> {
                 String(focus.columnKey) === String(context.column.key),
         );
 
-        this.model.events.cell.onMouseDown.send({
-            e,
-            row: context.row,
-            col: context.column,
-            rowIndex: cell.row,
-            colIndex: cell.col,
-            wasFocused,
-        });
+        // Followed, because the focus leaves another cell in here: an edit ends, or an untouched blank
+        // row goes, and the pressed row may be at another index after that.
+        const pressed = this.model.models.write.block([cell.row, cell.row], [cell.col, cell.col]);
+        const untrack = this.model.models.rows.track(pressed.rows);
+        try {
+            this.model.events.cell.onMouseDown.send({
+                e,
+                row: context.row,
+                col: context.column,
+                rowIndex: cell.row,
+                colIndex: cell.col,
+                wasFocused,
+            });
+        } finally {
+            untrack();
+        }
 
         if (e.button !== 0) return;
 
@@ -370,7 +378,8 @@ export class GridInteractions<R> {
             '[data-type="bool-toggle"]',
         );
         if (toggle && this.root.contains(toggle)) {
-            this.model.models.editing.toggleBooleanCell(cell.row, cell.col);
+            const { index } = this.model.models.write.resolveColumn(pressed.columns[0]);
+            this.model.models.editing.toggleBooleanCell(pressed.rows[0].index, index);
             this.endDragThatNeverStarted();
             return;
         }

@@ -25,7 +25,7 @@ of the render path are in [invariants.md](invariants.md). They are not repeated 
 | A destroyed grid warns once and does nothing; its getters still answer | A late callback must not take a framework's unmount down | 18 |
 | Two flat switches instead of an object: `externalFilter`, `externalSort` | Each is useful alone | 51 |
 | The type of `sort` follows `multiSort`, and nobody handles a union at run time | No existing host sees another type | 48 |
-| No undo in the grid | It writes into the host's rows. `onDataChange` has what a host needs to build one | 84 |
+| No undo in the grid | It writes into the host's rows. A host builds one from `onDataChange` and a copy of its rows: the event has no positions | 84, 86 |
 | No escaping or sanitizing beyond plain cells and `highlight()` | The grid shows values as text. Markup that a hook returns is its author's responsibility | owner |
 | No `whiteSpaceX`, `columnNoun`, `externalSearch`, `prepare` or `pasteValue` | Each was considered and has an answer that exists already. Do not add one for symmetry | 23, 24, 29, 30, 51 |
 
@@ -34,6 +34,8 @@ of the render path are in [invariants.md](invariants.md). They are not repeated 
 | Decision | Why | Task |
 |---|---|---|
 | A write is addressed by row key and column key, never by position. Every write goes through `WriteModel` | Host code and new data move the cells while a write is going on | 79 |
+| Adding and deleting rows does not filter or sort. Exactly those rows come or go, and a step that adds rows knows them by `RowRef`, not by the index it began with | A row changed in place would appear in the middle of the step, and every index behind it would name another row | 86 |
+| `onDataChange` is read from the data when it is sent, not from what was recorded | A callback may have changed the same cells since | 86 |
 | While somebody edits, the order of the rows is held. `RowsModel` owns the start and the end of that | A row must not jump away from the value typed into it | 12, 79 |
 | An open editor follows its row. When its row is gone the edit is cancelled, and the text goes to `onInvalidEdit` | The text exists nowhere else | 79 |
 | The host's own version of a value stands | A host that writes itself knows better | 79 |

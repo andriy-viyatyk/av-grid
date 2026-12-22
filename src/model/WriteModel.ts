@@ -16,6 +16,9 @@
  * 4. reports each cell exactly as typing does: `validate`, then `onInvalidEdit` or `onEdit`. What has
  *    changed in the end goes to `ChangeModel`.
  *
+ * And when the `id` the grid took for the row key was written, the keys are looked at again: two rows
+ * may share it now, and would be checked and deleted as one.
+ *
  * What a column makes of a text is `cellValue.ts`'s to say, and when a copied value is written as it
  * is, `clipboardTable.ts`'s.
  */
@@ -23,8 +26,9 @@
 import { parseValue, sameValue } from "../cellValue";
 import { CopiedValue, takesCopiedValue } from "../clipboardTable";
 import { isNullOrUndefined } from "../core/utils";
-import { isChromeColumn } from "../gridUtils";
+import { isEditableColumn } from "../gridUtils";
 import type { CellEditEvent, Column, DataChangeReason, InvalidEditEvent } from "../types";
+import { inferredKeyProperty } from "../validate";
 import type { AVGridModel } from "./AVGridModel";
 import type { RowRef } from "./RowsModel";
 
@@ -81,14 +85,9 @@ export class WriteModel<R> {
         );
     };
 
-    /** Can this column be edited at all? Status columns are chrome, not data. */
+    /** May this column be edited in this grid? */
     canEdit = (column: Column<R> | undefined): column is Column<R> =>
-        Boolean(
-            this.model.options.editable &&
-                column &&
-                !column.readonly &&
-                !isChromeColumn(column),
-        );
+        Boolean(this.model.options.editable && column && isEditableColumn(column));
 
     // -----------------------------------------------------------------------
     // Writing
@@ -123,6 +122,7 @@ export class WriteModel<R> {
         const outerCount = byRow ? rows.length : columns.length;
         const innerCount = byRow ? columns.length : rows.length;
 
+        this.model.models.changes.follow(rows);
         const untrack = this.model.models.rows.track(rows);
         const release = this.model.models.rows.holdOrder();
         try {
@@ -140,7 +140,16 @@ export class WriteModel<R> {
             //
             // What the host was told about, not only what the grid wrote: a host that owns the
             // write has changed those cells itself.
-            if (outcome.reported) this.markRows(rows);
+            if (outcome.reported) {
+                const keyProperty = inferredKeyProperty(this.model.options.getRowKey);
+                if (keyProperty !== undefined && columns.some((c) => c.key === keyProperty)) {
+                    // Another row may have another key now, and show another checkbox.
+                    this.model.models.rows.checkRowKeys(true);
+                    this.model.update({ all: true });
+                } else {
+                    this.markRows(rows);
+                }
+            }
             release();
         }
         return outcome.written;
@@ -164,7 +173,6 @@ export class WriteModel<R> {
         if (!this.canEdit(column)) return;
 
         const row = ref.row;
-        const rowKey = ref.key;
         const given = valueOf(row, column, r, c);
         const copied = given instanceof CopiedValue ? given : undefined;
         const rawValue = copied ? copied.text : given;
@@ -200,6 +208,8 @@ export class WriteModel<R> {
         }
 
         outcome.reported = true;
+        // The key now, and not when the batch began: a paste may have written it one cell ago.
+        const rowKey = this.model.options.getRowKey(row);
         const { rows, structure, changes } = this.model.models;
         const { onEdit } = this.model.options;
         // As it is before the write: the row may move, and its key may be what is edited.
@@ -233,11 +243,10 @@ export class WriteModel<R> {
 
         // Asked of the row and not of the answer: a host that returns `false` may have written the
         // value itself.
-        const held = (now as any)[column.key];
-        const changed = !sameValue(held, previousValue);
+        const changed = !sameValue((now as any)[column.key], previousValue);
         if (written || changed) structure.newRowWritten(rowKey, [ref]);
         else structure.newRowReported(rowKey, column, previousValue);
-        if (report && changed) changes.cellEdited(ref, Object.assign(report, { value: held }));
+        if (report && changed) changes.cellEdited(ref, report);
     }
 
     /** Tell the host about a value that will not be written. */

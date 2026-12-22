@@ -470,7 +470,7 @@ describe("FiltersModel", () => {
             const persist = (storage: FilterStorage) => ({
                 persistFilters: { name: "due", storage },
             });
-            /** What the grid wrote before it marked its dates. */
+            /** What the grid wrote before it packed its values. */
             const oldConfig = (...filters: any[]) =>
                 makeStorage({
                     [filtersStorageKey("due")]: JSON.stringify({ configVersion: "1", filters }),
@@ -545,9 +545,37 @@ describe("FiltersModel", () => {
                     options,
                 );
                 const [filter] = readStoredFilters(options)! as any[];
-                expect(filter.value[0].value).toBeInstanceOf(Date);
-                expect(filter.value[0].value.getTime()).toBeNaN();
+                expect(filter.value[0]).toBeInstanceOf(Date);
+                expect(filter.value[0].getTime()).toBeNaN();
             });
+        });
+
+        it.each([
+            ["NaN", NaN],
+            ["a bigint", 6n],
+            ["Infinity", Infinity],
+            ["undefined", undefined],
+            ["an object", { a: [1, new Date(5)] }],
+        ])("finds the rows with %s again after a reload", (_what, value) => {
+            const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+            const data = [
+                { ...rows[0], due: value },
+                { ...rows[1], due: null },
+            ] as any[];
+            const storage = makeStorage();
+            const options = { rows: data, persistFilters: { name: "any", storage } };
+            const filters = makeModel(options).model.models.filters;
+            filters.applyFilter({ columnKey: "status", value: ["open"] });
+            filters.clearFilters();
+            filters.applyFilter({ columnKey: "due", value: [{ value, label: "it" }] });
+
+            const { model } = makeModel(options);
+            expect(names(model)).toEqual(["Ada"]);
+            expect((model.models.filters.getFilters()[0] as any).value).toEqual([
+                { value, label: "it" },
+            ]);
+            expect(warn).not.toHaveBeenCalled();
+            warn.mockRestore();
         });
 
         it("discards a config written by an older version", () => {

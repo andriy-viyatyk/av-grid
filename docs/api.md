@@ -225,6 +225,9 @@ AVGrid.create(el, {
 **The grid writes the value into the row object** (`row[column.key] = value`). It calls `onEdit`
 first; return `false` to keep the write from happening and own the update yourself.
 
+`rowKey` is the key the row has when `onEdit` runs. A paste over the key and other columns first reports
+the key under the old one, and then the other cells of that row under the new one.
+
 `onEdit` may replace the rows, for a host whose data is immutable:
 
 ```js
@@ -251,7 +254,8 @@ That needs a key that survives. Rows without an `id` of any kind are known by th
 `setRows()` that rebuilds *all* of them ends an open edit with `"rowRemoved"`. Pass `getRowKey`.
 
 **There is no undo.** The grid writes into your rows and keeps no history, so undo belongs to whoever
-owns the data. `onEdit` has the previous value of every cell.
+owns the data. `onEdit` has the previous value of every cell. No event says where a deleted row or column
+was, so to undo that you need a copy of your rows and columns from before.
 
 **Editing holds the row order still**, so that a value typed into a sorted or filtered column does not
 pull the row away. The order is held from the moment an editor opens until the sort, the search or a
@@ -372,9 +376,10 @@ toggled checkbox is an `"edit"`.
 | A refused change | Is not there. When some cells of a paste were refused, `edits` has the others, and with nothing left there is no event. |
 | `onEdit` returned `false` because you write yourself | A value that is in the row when `onEdit` returns is reported, as you wrote it. One that you write later is not. |
 | `onAddRows` / `onDeleteRows` returned `false` because you do it yourself | Not reported: the grid did nothing. |
-| You replaced row objects in `onEdit` | `row`, `addedRows` and `value` are of the objects the grid has now. |
+| Your callbacks changed more meanwhile | The lists say what the data holds when the event is sent: `row`, `value` and `addedRows` are of the row objects the grid has now, and a value you wrote over a pasted one is the `value`. A cell that has its first value again is not in `edits`, and a row or column you put back is not in the other lists. |
+| `addedRows` | In the order of the grid. |
 | The blank row of `ArrowDown` and `Tab` | Not reported while it is blank. The first value in it is one event with the edit *and* the row in `addedRows`. |
-| `rowKey`, `rowIndex`, `colIndex` of an edit | From before the write, as in `onEdit`. They differ when the key itself was edited. |
+| `rowKey`, `rowIndex`, `colIndex` of an edit | From just before that cell was written, as in `onEdit`. When a paste writes the key too, the edits after it have the new key: go through the list in its order. |
 | A callback threw | What was written before it is reported. |
 | A repaint, a sort, a filter, a selection | Never. |
 
@@ -1282,7 +1287,8 @@ rebuilds them. Pass `getRowKey` if your rows are rebuilt and a selection has to 
 A key must be unique, because selecting, focusing and deleting address rows by it. When the inferred
 property **repeats** — the rows of a join, a log — the console warns once, and the rows that share a
 value are told apart by object: their key is the value plus a suffix (`"7~r0"`), while every other row
-keeps its plain value. A `getRowKey` of your own is taken at its word: a repeated key is only warned
+keeps its plain value. An `id` typed or pasted into a cell is looked at in the same way, so a row that was
+checked before another one got its `id` is not checked any more. A `getRowKey` of your own is taken at its word: a repeated key is only warned
 about, and those rows are treated as one.
 
 The inference helpers are exported, if you want to start from what the grid would have done:
@@ -1369,6 +1375,12 @@ grid.deleteRows(["3", "7"]);
 On a sorted or filtered grid the row order is held still for an insert, so a new row appears where
 it was put instead of sorting away or failing the filter. The next change of the sort, the search or
 the filters releases it.
+
+Adding and deleting changes the display by exactly those rows. A row you changed in place is not sorted,
+shown or hidden by it; `setRows()` and the next sort, search or filter do that.
+
+`addRow()` reads all rows, about 20 ms with 100,000 of them. For many new rows call
+`addRows()` once instead of `addRow()` in a loop.
 
 ### Sorting and search
 
@@ -2202,7 +2214,7 @@ Stored under `Filters-${name}`. **Passing the object is the consent** — nothin
 otherwise, and there is no default-on form. Stored filters take precedence over the `filters`
 option, which stays the default for a first visit. What is stored includes the values filtered by. A value of the
 checklist comes back with the type it had: a `Date`
-as a `Date`, and text that looks like a date as text. (Filters stored by 2.15.1 or earlier do not say
+as a `Date`, text that looks like a date as text, and a `NaN` or a `bigint` too. (Filters stored by 2.15.1 or earlier do not say
 which it was, so the column's rows decide; with no rows yet at `create()`, such a filter is dropped
 with a warning.)
 
@@ -3169,8 +3181,8 @@ What matters when *using* the grid:
 
 ## Limits
 
-- **No undo.** The grid keeps no history; [`onDataChange`](#saving-what-changed--ondatachange) has what a
-  host needs to keep one.
+- **No undo.** The grid keeps no history. [`onDataChange`](#saving-what-changed--ondatachange) together with
+  a copy of your rows is enough to keep one; on its own it does not say where a deleted row was.
 - **Rows of one height.** Rows measured from their content are the engine's
   [`MeasuredRowGrid`](#the-engine), a list without the grid around it.
 - **About 1.39 million rows at 24 px.** Chromium cuts an element off at 33,554,428 px, so the rows after

@@ -400,6 +400,89 @@ describe("host code in between", () => {
     });
 });
 
+describe("the event says what the data holds when it is sent", () => {
+    it("the value onEdit has written into a cell of the same paste since", () => {
+        const { g, events } = grid({
+            columns: [
+                { key: "score", dataType: "number" },
+                { key: "name" },
+            ],
+            onEdit: (e) => {
+                if (e.columnKey === "name") g.setCellValueByKey(e.rowKey, "score", 50);
+            },
+        });
+        g.focusCell(0, 0);
+        g.pasteText("7\tA");
+        expect(told(events)).toEqual(["edit api | 1.score=50", "paste api | 1.score=50 1.name=A"]);
+        expect(events[1].edits[0].previousValue).toBe(10);
+    });
+
+    it("nothing about a cell that has its first value again", () => {
+        const { g, events } = grid({
+            columns: [
+                { key: "score", dataType: "number" },
+                { key: "name" },
+            ],
+            onEdit: (e) => {
+                if (e.columnKey === "name") e.row.score = 10;
+            },
+        });
+        g.focusCell(0, 0);
+        g.pasteText("7\tA");
+        expect(told(events)).toEqual(["paste api | 1.name=A"]);
+    });
+
+    it("row objects that were replaced after the last cell was written", () => {
+        const { g, events } = grid({
+            onFocusChange: () => {
+                if (g?.getRows()[0].name === "A") {
+                    g.setRows(g.getRows().map((r) => ({ ...r, name: "B" })));
+                }
+            },
+        });
+        g.focusCell(0, 0);
+        g.pasteText("A\t1");
+        expect(told(events)).toEqual(["paste api | 1.name=B 1.score=1"]);
+        expect(events[0].edits[0].row).toBe(g.getRows()[0]);
+    });
+
+    it("the added rows in the order of the grid", () => {
+        const { g, events } = grid({ rows: rows(1) });
+        g.focusCell(0, 0);
+        key(g, "ArrowDown");
+        g.pasteText("x\ny\nz");
+        expect(events[0].addedRows.map((r) => r.id)).toEqual(["new1", "new2", "new3"]);
+    });
+
+    it("the columns as onColumnsChange has left them", () => {
+        const { g, events } = grid({
+            onColumnsChange: (now) => {
+                const next = now.filter((c) => c.key !== "b").map((c) => ({ ...c, width: 77 }));
+                g.setColumns(next);
+            },
+        });
+        g.addColumns([{ key: "a" }, { key: "b" }]);
+        expect(events[0].addedColumns).toEqual([{ key: "a", width: 77 }]);
+    });
+
+    it("not a row or a column that was put back", () => {
+        const all = rows();
+        const { g, events } = grid({
+            rows: all,
+            onVisibleRowsChange: () => {
+                if (g.getRows().length < 3) g.setRows(all.map((r) => ({ ...r })));
+            },
+            onColumnsChange: (now) => {
+                if (now.length < 3) g.setColumns(columns());
+            },
+        });
+        g.deleteRows(["2"]);
+        g.deleteColumns(["score"]);
+        expect(g.getRows()).toHaveLength(3);
+        expect(events).toEqual([]);
+    });
+});
+
 describe("onColumnsChange says who", () => {
     it("the user for a drag and a key, the host for its own calls", () => {
         const seen: Array<[ChangeSource, string]> = [];

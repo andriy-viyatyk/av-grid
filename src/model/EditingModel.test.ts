@@ -818,6 +818,30 @@ describe("the boolean cell's checkbox", () => {
         expect(cellAt(g, 0, 2)?.querySelector(".avg-check-icon")).not.toBeNull();
     });
 
+    it("flips the pressed row when the press takes the blank row above it away", async () => {
+        const g = grid(3, { canAddRows: true });
+        await paint(g);
+        g.focusCell(2, 0);
+        g.element.dispatchEvent(
+            new KeyboardEvent("keydown", { bubbles: true, cancelable: true, code: "ArrowDown", key: "ArrowDown" }),
+        );
+        g.setSort({ key: "name", direction: "asc" });
+        await paint(g);
+        const shown = g.getVisibleRows();
+        expect(shown).toHaveLength(4);
+        expect(shown[0].name).toBeUndefined();
+
+        const before = shown.map((r) => Boolean(r.active));
+        press(toggleBox(g, 2, 2));
+        expect(g.getVisibleRows()).toEqual(shown.slice(1));
+        expect(shown.map((r) => Boolean(r.active))).toEqual([
+            before[0],
+            before[1],
+            !before[2],
+            before[3],
+        ]);
+    });
+
     it("is absent wherever an edit could not land", async () => {
         const g = grid();
         await paint(g);
