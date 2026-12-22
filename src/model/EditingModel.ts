@@ -196,6 +196,11 @@ export class EditingModel<R> {
      *
      * `focusGrid` is false when the close was caused by focus going somewhere else already —
      * stealing it back would fight the click that caused it.
+     *
+     * Host code runs in here — a custom editor's `destroy`, then `validate`, `onInvalidEdit` and
+     * `onEdit` — and any of it can throw. The error reaches the host, but the edit is closed all
+     * the same: one left half closed could never be committed or cancelled again. A `destroy` that
+     * throws does not cost the user the typed value either; it is written first.
      */
     closeEdit = (commit: boolean, focusGrid = true): void => {
         if (!this.isEditing || this.closing) return;
@@ -205,25 +210,30 @@ export class EditingModel<R> {
         const dataRow = this.editRow;
         const colIndex = this.editCol;
 
-        this.detachEditor();
-        this.model.state.update((s) => {
-            s.cellEdit = { ...NO_EDIT };
-        });
-        this.editRow = -1;
-        this.editCol = -1;
+        try {
+            try {
+                this.detachEditor();
+            } finally {
+                this.model.state.update((s) => {
+                    s.cellEdit = { ...NO_EDIT };
+                });
+                this.editRow = -1;
+                this.editCol = -1;
 
-        // Silent, because the `markRow` below covers it — the editor is leaving this cell and
-        // the value is arriving in it, and that is one repaint, not two.
-        if (commit && edit.changed) {
-            this.editCellAt(dataRow, colIndex, edit.value, true);
+                // Silent, because the `markRow` below covers it — the editor is leaving this cell
+                // and the value is arriving in it, and that is one repaint, not two.
+                if (commit && edit.changed) {
+                    this.editCellAt(dataRow, colIndex, edit.value, true);
+                }
+            }
+        } finally {
+            // The row rather than the cell even when nothing was committed: one repaint either
+            // way, and getting it wrong on the commit path is what left computed columns stale.
+            this.markRow(dataRow);
+            this.closing = false;
+
+            if (focusGrid) this.model.focusGrid();
         }
-
-        // The row rather than the cell even when nothing was committed: one repaint either way,
-        // and getting it wrong on the commit path is what left computed columns stale.
-        this.markRow(dataRow);
-        this.closing = false;
-
-        if (focusGrid) this.model.focusGrid();
     };
 
     /** Commit and close. The public `grid.commitEdit()`. */
@@ -610,12 +620,15 @@ export class EditingModel<R> {
         // Cleared first: `destroy()` can close a popover whose dismissal handler calls back in
         // here, and the guard that stops the re-entry is this model no longer having an editor.
         this.editor = undefined;
-        editor?.destroy?.();
-        // The element is discarded with the edit, so this matters only for a host that hands the
-        // same element back on every open — a cached editor, which is a reasonable thing to
-        // write and would otherwise collect one listener per edit.
-        editor?.element.removeEventListener("keydown", this.onEditorKeyDown);
-        editor?.element.remove();
+        try {
+            editor?.destroy?.();
+        } finally {
+            // The element is discarded with the edit, so this matters only for a host that hands
+            // the same element back on every open — a cached editor, which is a reasonable thing
+            // to write and would otherwise collect one listener per edit.
+            editor?.element.removeEventListener("keydown", this.onEditorKeyDown);
+            editor?.element.remove();
+        }
     }
 
     /** One cell — never a row, never the viewport. For an editor opening, which changes one. */

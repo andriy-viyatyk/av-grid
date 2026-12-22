@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
     AVGridError,
     inferColumns,
@@ -73,6 +73,28 @@ describe("inferGetRowKey", () => {
         expect(getRowKey(rows[1])).not.toBe(first);
         // The identity must survive a re-sort, which reorders the same objects.
         expect(getRowKey(rows[0])).toBe(first);
+    });
+
+    it("tells rows that share an id apart, and leaves the others their id", () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const rows = [{ id: "x" }, { id: "y" }, { id: "x" }, { a: 1 }, { a: 2 }, null];
+        const getRowKey = inferGetRowKey(rows as any[]);
+        const keys = rows.map((r) => getRowKey(r as any));
+
+        expect(new Set(keys.slice(0, 5)).size).toBe(5);
+        expect(keys[1]).toBe("y");
+        expect(rows.map((r) => getRowKey(r as any))).toEqual(keys);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn.mock.calls[0][0]).toMatch(/"x" is the "id" of more than one row.*getRowKey/);
+        warn.mockRestore();
+    });
+
+    it("reads 1 and \"1\" as the same id, because a key is a string", () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const rows = [{ id: 1 }, { id: "1" }];
+        const getRowKey = inferGetRowKey<any>(rows);
+        expect(getRowKey(rows[0])).not.toBe(getRowKey(rows[1]));
+        warn.mockRestore();
     });
 });
 

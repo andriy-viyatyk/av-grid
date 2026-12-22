@@ -32,6 +32,7 @@ decision logs in `plan-done-01.md` … `plan-done-19.md`** — every one of them
 | 75 | A grid created in a host that is not displayed fills the host once it is shown, instead of keeping the 400px fallback for good | ✅ Done |
 | 76 | The first click on an element returned by `render`, in a row that is not selected yet, reaches `onCellClick`: a repaint keeps an equal render node instead of replacing it | ✅ Done |
 | 77 | The engine as its own package, `av-render-grid`, built and published from this repo; `av-grid` depends on it | ✅ Implemented — not yet released (next: `npm version minor` → 2.15.0; the engine's first publish is manual, see `docs/releasing.md`) |
+| 78 | Code review 2026-12-22, step 1: stop the data loss. Eleven defect fixes in pasting, cutting, editing, stored filters, row keys and column changes | ✅ Implemented — not yet released (a patch: 2.15.2) |
 
 ## Task 77 — the engine as its own package
 
@@ -212,6 +213,19 @@ open question Q1.
 - **Q2 — boards catalog.** Offering `av-render-grid` to board authors is a change in the app that
   hosts the catalog, outside this repo, and comes after the engine's first release.
 
+## Task 78 — stop the data loss (code review, step 1)
+
+**From the review of 2026-12-22, roadmap item 1.** Direct fixes for AVG-B2, B3, B4, B6, B8, B9, B10,
+B11, B12, B16 and B17, and AVG-B15, which the fix of B2 covers. No new public surface, so a **patch**.
+Each fix has a test that fails without it; the ones where two things happen at once are in the new
+`src/overlaps.test.ts`, which the next steps extend. The edit session, the batch of writes, the order
+freeze, the clipboard table and the options table are later steps and were left as they are.
+
+**Verified:** typecheck, the full suite and the build; and in headless Edge on an insecure origin (no
+`navigator.clipboard`): a paste with a blank cell, Ctrl+A copied and pasted onto itself beside a
+checkbox column, typing `12a`, `12` and nothing into a number column, Delete, and `cut()` with a
+stubbed `execCommand` that fails and one that works. The system clipboard was not used.
+
 ## Decision log
 
 | Decision | Why | Cost / notes |
@@ -254,6 +268,12 @@ open question Q1.
 | 77.6 — `examples/12-react.html`'s import map maps `av-render-grid`, and the Pages site ships `site/packages/render-grid/dist/` | `react.js` → `av-grid.module.js` imports the engine by bare name, which a page without a bundler can only resolve through the map; the site mirrors the repository's paths so the example behaves the same served or opened locally | Verified in the browser from the built files |
 | 77.7 — the engine section of `docs/api.md` moved to `packages/render-grid/docs/api.md`; `docs/api.md` keeps a pointer with the raw URL | An engine-only user reads one page for the package they installed. Two links into the old section were redirected. The moved constructor example gained `columnWidth` (required — the old snippet would not type-check) and `engine.stats` replaced `grid.render.stats` | — |
 | 77.8 — the ReactApp's typecheck error at `src/App.tsx:300` (`SortState` vs `SortColumn`) is pre-existing and was left alone | Reproduced on a clean checkout of the previous commit; unrelated to the split | Worth a small fix of its own |
+| 78.1 — a number column writes `0` for text that is not a number and for emptied text; the Delete key still writes `null` | The owner's decision. Delete passes `undefined`, which is not text, so `defaultValidate` tells the two apart and a `validate` receives what it always did | `1,234` becomes `0`; a column that wants more supplies `validate` |
+| 78.2 — the clipboard has its own reader, `clipboardToRecords`; `csvToRecords` stays lenient | A blank line in a one-column copy is a blank cell. Dropping it moved every value below it up | The reader is internal. A line shorter than the widest one is blank for the rest, and the width is the widest line, not the first |
+| 78.3 — only the rows that *share* an inferred `id` get a per-object key; the others keep theirs | One repeated id must not change the key of every other row, which hosts save by. Checked on every new row set, and again before the selected rows are deleted, because an id can be typed in | Increasing numeric ids cost 0.5 ms per 100,000 rows, others about 10 ms per `setRows()`. A host's `getRowKey` is looked at once, for a warning |
+| 78.4 — `setColumns` with equal columns is applied but not reported | Not reported ends the echo loop. Returning early would have dropped a column changed in place and passed again, which hosts do | — |
+| 78.5 — stored filters are version `"2"`: a `Date` carries `valueType: "date"` | The stored text alone cannot say whether it was a `Date`. Version `"1"` is read once with the column's rows as the guide, and dropped with a warning when there are none | `reviveFilters` keeps guessing for hosts that serialize filters themselves |
+| 78.6 — `setOptions({ columns, rows })` puts the new rows in place before the new columns | The columns are checked, measured, searched and sorted by against their own rows, and `onVisibleRowsChange` fires once instead of twice | — |
 
 ## Open questions carried forward
 

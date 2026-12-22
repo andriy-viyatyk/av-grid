@@ -139,7 +139,9 @@ export class SortColumnModel<R> {
             this.model.data.rowCompare === before &&
             this.model.data.sortValue === beforeSortValue
         ) {
-            this.model.models.rows.updateRows();
+            // `refilterRows`, not `updateRows`: an order frozen by an edit is the one this
+            // direction has just replaced, and `updateRows` would keep it.
+            this.model.models.rows.refilterRows();
         }
 
         this.model.options.onSortChange?.(this.reported);

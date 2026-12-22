@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { defaultValidate, filterRows, gatherByGroup, sortAsList, sortEquals } from "./gridUtils";
+import {
+    columnsEqual,
+    defaultValidate,
+    filterRows,
+    formatDisplayValue,
+    gatherByGroup,
+    sortAsList,
+    sortEquals,
+} from "./gridUtils";
 import { defaultFilterOptions } from "./model/FiltersModel";
 
 describe("gatherByGroup", () => {
@@ -122,5 +130,63 @@ describe("defaultValidate against options", () => {
     it("lets an empty value through, which is how a cell is cleared", () => {
         const col = { key: "status", options: ["open"] };
         expect(defaultValidate(col, row, "")).toBe("");
+    });
+});
+
+describe("defaultValidate in a number column", () => {
+    const col = { key: "score", dataType: "number" as const };
+
+    it.each([
+        ["12.5", 12.5],
+        ["12a", 0],
+        ["1,234", 0],
+        ["N/A", 0],
+        ["", 0],
+    ])("reads %j as %j", (text, value) => {
+        expect(defaultValidate(col, {}, text)).toBe(value);
+    });
+
+    it("clears the cell for the Delete key, which passes undefined", () => {
+        expect(defaultValidate(col, {}, undefined)).toBeNull();
+    });
+});
+
+describe("formatDisplayValue as text", () => {
+    it("shows zero, and nothing for a value that is not there", () => {
+        expect(formatDisplayValue(0)).toBe("0");
+        expect(formatDisplayValue(false)).toBe("false");
+        expect(formatDisplayValue("")).toBe("");
+        expect(formatDisplayValue(null)).toBe("");
+        expect(formatDisplayValue(undefined)).toBe("");
+    });
+
+    it("tells the zero from the empty text in a filter list", () => {
+        const options = defaultFilterOptions(
+            [{ n: 0 }, { n: "" }, { n: 5 }],
+            [{ key: "n" }],
+            [],
+            "n",
+        );
+        expect(new Set(options.map((o) => o.label))).toEqual(new Set(["0", "", "5"]));
+    });
+});
+
+describe("columnsEqual", () => {
+    const render = () => "";
+    const a = { key: "a", render };
+
+    it("compares the properties, not the objects", () => {
+        expect(columnsEqual([a], [{ key: "a", render }])).toBe(true);
+        expect(columnsEqual([a], [{ key: "a", render, width: undefined }])).toBe(true);
+        expect(columnsEqual([{ key: "a", render, width: undefined }], [a])).toBe(true);
+    });
+
+    it("sees a changed, added or removed property, and another order or count", () => {
+        const b = { key: "b" };
+        expect(columnsEqual([a], [{ key: "a", render: () => "" }])).toBe(false);
+        expect(columnsEqual([a], [{ key: "a" }])).toBe(false);
+        expect(columnsEqual([a], [{ ...a, width: 90 }])).toBe(false);
+        expect(columnsEqual([a, b], [b, a])).toBe(false);
+        expect(columnsEqual([a, b], [a])).toBe(false);
     });
 });

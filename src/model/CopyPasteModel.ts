@@ -22,7 +22,7 @@
  * this class is the logic they call.
  */
 
-import { csvToRecords, recordsToCsv } from "../core/csv";
+import { clipboardToRecords, recordsToCsv } from "../core/csv";
 import { columnDisplayValue, isChromeColumn } from "../gridUtils";
 import type { CellContext, Column } from "../types";
 import type { AVGridModel } from "./AVGridModel";
@@ -87,8 +87,8 @@ export class CopyPasteModel<R> {
      * The columns a copy covers: the selected ones, minus the chrome, each with the index it
      * sits at — which `render` needs and a filtered array would have lost.
      *
-     * A status column — the checkbox — is not data, and ctrl+A selects it along with
-     * everything else. The reference had no select column when it wrote this and so copied a
+     * A status column — the checkbox — is not data, and a dragged range can still cover it.
+     * The reference had no select column when it wrote this and so copied a
      * column of empty strings into the user's spreadsheet.
      */
     private copyColumns(selection: GridSelection<R>): Array<{
@@ -324,8 +324,12 @@ export class CopyPasteModel<R> {
             }
         }
 
+        // Asked for by name rather than with `?.`: a page without the API must take the fallback,
+        // not report a copy that never happened — `cut` clears the cells on that answer.
+        const clipboard = navigator.clipboard as Clipboard | undefined;
+        if (!clipboard?.writeText) return this.copyByExecCommand(text);
         try {
-            await navigator.clipboard?.writeText(text);
+            await clipboard.writeText(text);
             return true;
         } catch {
             return this.copyByExecCommand(text);
@@ -396,32 +400,31 @@ export class CopyPasteModel<R> {
      * - **A larger selection tiles.** Two rows of clipboard into six rows of selection fills all
      *   six, which is how a user copies one row onto many.
      *
+     * A blank line is a row of blank cells, and a line shorter than the widest one is blank for the
+     * rest of its cells — both clear what they land on.
+     *
      * Every cell goes through `editCellAt`, so `validate`, `onEdit` and the readonly rules apply
      * to a paste exactly as they do to typing.
      */
     pasteText(text: string): boolean {
         if (!text) return false;
 
-        let records = csvToRecords(text);
-        // A single value with no delimiter in it parses to nothing worth having; the reference
-        // wrapped it as one cell rather than dropping it, and pasting one value into a range is
-        // a real thing people do.
-        if (!records.length && text.length) records = [[text]];
-        if (!records.length || !records[0].length) return false;
+        const records = clipboardToRecords(text);
+        const colCount = records.reduce((widest, r) => Math.max(widest, r.length), 0);
 
-        const target = this.pasteTarget(records.length, records[0].length);
+        const target = this.pasteTarget(records.length, colCount);
         if (!target) return false;
 
         let changed = false;
         for (let row = target.rowStart, sourceRow = 0; row <= target.rowEnd; row++) {
             for (let col = target.colStart, sourceCol = 0; col <= target.colEnd; col++) {
-                const value = records[sourceRow]?.[sourceCol];
+                const value = records[sourceRow][sourceCol] ?? "";
                 // `silent` — one repaint at the end. A 10,000-cell paste that marked each cell
                 // would build a dirty set larger than the viewport it is going to repaint.
                 if (this.model.models.editing.editCellAt(row, col, value, true)) {
                     changed = true;
                 }
-                sourceCol = (sourceCol + 1) % records[0].length;
+                sourceCol = (sourceCol + 1) % colCount;
             }
             sourceRow = (sourceRow + 1) % records.length;
         }
@@ -445,8 +448,12 @@ export class CopyPasteModel<R> {
         if (!selection) return undefined;
 
         const [rowStart, rowEnd] = selection.rowRange;
-        const [colStart, colEnd] = selection.colRange;
-        if (rowStart !== rowEnd || colStart !== colEnd) {
+        const [firstCol, colEnd] = selection.colRange;
+        // Chrome takes no value, by the rule `copyColumns` leaves it out with — so what was copied
+        // lands on the columns it came from. Chrome is always the leading run of the columns.
+        const colStart = Math.max(firstCol, this.model.data.firstDataColumnIndex);
+        if (colStart > colEnd) return undefined;
+        if (rowStart !== rowEnd || firstCol !== colEnd) {
             return { rowStart, rowEnd, colStart, colEnd, expanded: false };
         }
 

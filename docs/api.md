@@ -576,7 +576,7 @@ See [The context menu](#the-context-menu).
 | `filterLabel` | `(filter, column, defaultText) => string \| undefined` | A filter-bar chip is drawn. Return your word for it, or `undefined` to keep the built-in text. See [The filter bar](#the-filter-bar). |
 | `onColumnResize` | `(columnKey: string, width: number) => void` | A column was resized. |
 | `onColumnsReorder` | `(sourceKey: string, targetKey: string) => void` | Columns were dragged into a new order. |
-| `onColumnsChange` | `(columns: Column<R>[]) => void` | Any change to the column set, whatever caused it. |
+| `onColumnsChange` | `(columns: Column<R>[]) => void` | Any change to the column set, whatever caused it. Setting columns equal to the current ones is not a change, so echoing the value back cannot loop. |
 | `onVisibleRowsChange` | `(rows: readonly R[]) => void` | The displayed row set changed — a sort, a filter, or `setRows()`. |
 | `onScrollChange` | `(scroll: { scrollTop: number; scrollLeft: number }) => void` | Called after each scroll event the visible grid acts on. No call while the grid is hidden. |
 | `onFocusChange` | `(focus: CellFocus<R> \| undefined) => void` | The focused cell or the range around it changed. Once per cell during a drag, not once per pointer move. |
@@ -999,13 +999,19 @@ are *all* fixed widths.
 ```
 
 Return the value to commit. Return `undefined` to reject the edit, which fires `onInvalidEdit`.
-With no `validate`, `defaultValidate` coerces to `dataType`: `"number"` through `Number()`
-(rejecting `NaN`), `"boolean"` treating `"false"` / `"no"` / `"0"` as false, and a column with an
+With no `validate`, `defaultValidate` coerces to `dataType`: `"number"` through `Number()`,
+`"boolean"` treating `"false"` / `"no"` / `"0"` as false, and a column with an
 `options` **array** rejecting anything not in it — unless the column has `freeText: true`, whose
 options are only suggestions. Function and async `options` are never checked here (they cannot be
 resolved synchronously), so a paste into such a column is always accepted. This is what a paste
 and `setCellValue` go through; a `validate` of your own still runs on a `freeText` column and can
 reject, which fires `onInvalidEdit` as usual.
+
+**A number column writes `0` for text that is not a number and for text that was emptied**, typed or
+pasted. So `N/A` or `1,234` becomes `0`; a `validate` of your own changes that, for example to strip
+the comma or to return `undefined` and keep the old value. The **Delete key** is not text: it passes
+`undefined`, which `defaultValidate` turns into `null` in a number column, and a `validate` receives
+that same `undefined`.
 
 ### `editor` — a custom cell editor
 
@@ -1154,6 +1160,12 @@ spreadsheet-shaped dataset wants.
 sorting and filtering (they reorder the same objects) but **not** across a `setRows()` that
 rebuilds them. Pass `getRowKey` if your rows are rebuilt and a selection has to survive it.
 
+A key must be unique, because selecting, focusing and deleting address rows by it. When the inferred
+property **repeats** — the rows of a join, a log — the console warns once, and the rows that share a
+value are told apart by object: their key is the value plus a suffix (`"7~r0"`), while every other row
+keeps its plain value. A `getRowKey` of your own is taken at its word: a repeated key is only warned
+about, and those rows are treated as one.
+
 The inference helpers are exported, if you want to start from what the grid would have done:
 
 ```js
@@ -1182,7 +1194,7 @@ what `getRowKey` returns.
 | `getVisibleRows()` | `readonly R[]` | What is on screen — after filtering and sorting. |
 | `setRows(rows)` | `void` | Keeps the scroll position and repaints without a teardown. |
 | `getColumns()` | `Column<R>[]` | Without the checkbox column — that one is the grid's. |
-| `setColumns(columns)` | `void` | Validated exactly as at `create()`. |
+| `setColumns(columns)` | `void` | Validated exactly as at `create()`, against the current rows. To change the data set, pass `columns` and `rows` to one `setOptions()` call: the new columns are then checked and measured against the new rows. |
 
 ### Rows and columns
 
@@ -1377,6 +1389,11 @@ grid.pasteText("Ada\t36\nGrace\t45");         // one selected cell expands to fi
 A single selected cell expands to fit the pasted text, clamped to the rows and columns that exist;
 a larger selection is filled by repeating the text across it. Every cell goes through the same
 validation and `onEdit` that typing does.
+
+A **blank line is a row of blank cells**, as it is in what a spreadsheet copies: it clears the cells it
+lands on, and the values below it stay in their rows. Only the line ending at the very end of the
+text adds no row. The checkbox column and other `isStatusColumn` columns take no value: a paste over
+a selection that includes one starts at the first data column.
 
 **`Ctrl+C` does not come through `copySelection()`** — it goes through the browser's own copy
 event, which needs no permission. `copySelection()` and `paste()` are the programmatic paths:
@@ -1925,8 +1942,10 @@ AVGrid.create(el, { rows, persistFilters: { name: "orders" } });
 
 Stored under `Filters-${name}`. **Passing the object is the consent** — nothing is written
 otherwise, and there is no default-on form. Stored filters take precedence over the `filters`
-option, which stays the default for a first visit. `Date` values are revived without losing the
-labels around them.
+option, which stays the default for a first visit. A value comes back with the type it had: a `Date`
+as a `Date`, and text that looks like a date as text. (Filters stored by 2.15.1 or earlier do not say
+which it was, so the column's rows decide; with no rows yet at `create()`, such a filter is dropped
+with a warning.)
 
 ```ts
 interface PersistFiltersOptions {
@@ -2171,7 +2190,7 @@ library's own items from yours.
 | `Ctrl+Home` / `Ctrl+End` | First / last cell |
 | `Tab` / `Shift+Tab` | Next / previous cell, wrapping across rows |
 | `Shift+` any of the above (not `Tab`) | Extend the range selection |
-| `Ctrl+A` | Select every cell |
+| `Ctrl+A` | Select every cell, leaving out the checkbox and other `isStatusColumn` columns |
 | `Alt+↓` | Open the focused column's filter popover, anchored at its header — the Excel gesture |
 | `→` / `←` on a tree cell | With `onTreeToggle`: expand a collapsed folder / collapse an expanded one. Otherwise, and on a leaf, move one cell as usual — see [Tree column](#tree-column--treecolumn) |
 | Menu key (`≣`) | Open the context menu at the focused cell — the browser fires `contextmenu` on the focused element, and the grid resolves that to the focus |
@@ -2202,7 +2221,7 @@ known gap in
 | `Tab` / `Shift+Tab` (in the options editor) | Commit, then move |
 | `Escape` (in the options editor) | Cancel — and only that: an enclosing modal `<dialog>` stays open |
 | `Escape` / `Tab` (in a custom `editor`) | Cancel / commit-and-move, bound by the grid unless the editor calls `preventDefault()` |
-| `Delete` | Clear every editable cell in the selection |
+| `Delete` | Clear every editable cell in the selection. A cleared number is `null`, not `0` — see [`validate`](#validate) |
 
 ### Clipboard
 

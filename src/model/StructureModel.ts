@@ -259,6 +259,8 @@ export class StructureModel<R> {
     deleteSelectedRows = (): boolean => {
         const selection = this.model.models.focus.getGridSelection();
         if (!selection?.rows.length) return false;
+        // An id edited in place may repeat another one by now, and the rows go by key.
+        this.model.models.rows.checkRowKeys(true);
         const getRowKey = this.model.options.getRowKey;
         return this.deleteRows(selection.rows.map(getRowKey), true);
     };
@@ -329,7 +331,7 @@ export class StructureModel<R> {
     deleteSelectedColumns = (): boolean => {
         const selection = this.model.models.focus.getGridSelection();
         if (!selection?.columns.length) return false;
-        // The checkbox column is the grid's, not the host's, and ctrl+A selects it too.
+        // The checkbox column is the grid's, not the host's, and a range can still cover it.
         const keys = selection.columns
             .filter((c) => !isChromeColumn(c))
             .map((c) => String(c.key));

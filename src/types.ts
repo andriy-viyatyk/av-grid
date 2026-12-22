@@ -486,7 +486,12 @@ export interface Column<R = any> {
      */
     filter?: FilterDefinition<R>;
 
-    /** Coerce/reject an edited value. Return the value to commit. */
+    /**
+     * Coerce/reject an edited value. Return the value to commit, or `undefined` to reject it.
+     *
+     * Typed and pasted values arrive as text; the Delete key passes `undefined`. Without a
+     * `validate`, a `"number"` column writes `0` for text that is not a number.
+     */
     validate?: (column: Column<R>, row: R, value: any) => any;
     /** Choices for the in-cell editor. May be computed, and may be async. */
     options?: any[] | (() => any[] | Promise<any[]>);

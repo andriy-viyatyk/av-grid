@@ -29,12 +29,16 @@ import type {
 } from "../types";
 import type { AVGridModel } from "./AVGridModel";
 
-/** Bumped when the stored shape changes; a config written by an older version is discarded. */
-export const FILTERS_CONFIG_VERSION = "1";
+/**
+ * Bumped when the stored shape changes. "2" marks the values that were `Date`s; the version before
+ * it is still read (see `reviveUnmarkedFilters`), and anything older is discarded.
+ */
+export const FILTERS_CONFIG_VERSION = "2";
+const UNMARKED_DATES_VERSION = "1";
 
 export const filtersStorageKey = (name: string): string => `Filters-${name}`;
 
-/** The ISO form `JSON.stringify` gives a `Date`, and the only string shape revived back into one. */
+/** The ISO form `JSON.stringify` gives a `Date` — in unmarked filters, all there is to go by. */
 const dateRegex =
     /^\d{4}-(0\d|1[0-2])-([0-2]\d|3[01])T([01]\d|2[0-3]):([0-5]\d):([0-5]\d)\.\d{3}Z$/;
 
@@ -67,8 +71,82 @@ function reviveValue(value: any, isDateFilter: boolean): any {
         : revived;
 }
 
+/** What storage holds for a `Date` option: JSON keeps the instant, `valueType` keeps the type. */
+interface StoredDateOption extends Omit<DisplayOption, "value"> {
+    value: string | null;
+    valueType: "date";
+}
+
+const isStoredDate = (option: any): option is StoredDateOption =>
+    option !== null && typeof option === "object" && option.valueType === "date";
+
+/** Only the checklist's values are options. A custom filter's value has whatever shape it has. */
+const holdsOptions = (filter: AnyFilter): boolean =>
+    Array.isArray(filter.value) && (filter.type ?? "options") === "options";
+
+function markDate(option: any): any {
+    const isOption = option !== null && typeof option === "object" && "value" in option;
+    const value = isOption ? option.value : option;
+    if (!(value instanceof Date)) return option;
+    return isOption
+        ? { ...option, valueType: "date" }
+        : { value, label: String(value), valueType: "date" };
+}
+
+function unmarkDate(option: any): any {
+    if (!isStoredDate(option)) return option;
+    const { valueType: _marker, ...rest } = option;
+    // An invalid `Date` is `null` in JSON, and `new Date(null)` would be a real day in 1970.
+    return { ...rest, value: new Date(option.value ?? NaN) };
+}
+
+/** Does this column hold `Date`s or strings? `undefined` when no row can answer that. */
+function columnValueType<R>(
+    column: Column<R> | undefined,
+    columnKey: string,
+    rows: readonly R[],
+): "date" | "string" | undefined {
+    for (const row of rows) {
+        for (const value of optionFilterValues(row, column, columnKey)) {
+            if (value instanceof Date) return "date";
+            if (typeof value === "string" && value !== "") return "string";
+        }
+    }
+    return undefined;
+}
+
 /**
- * Turn what `JSON.parse` gave back into filters, reviving ISO date strings into `Date`s.
+ * Filters stored before dates were marked, read with the rows as the guide: a string that looks
+ * like a date becomes one only in a column that holds `Date`s. When no row can tell, the filter is
+ * dropped — guessed wrong, it would match nothing and hide every row.
+ */
+function reviveUnmarkedFilters<R>(
+    filters: readonly any[],
+    columns: readonly Column<R>[],
+    rows: readonly R[],
+): Filter[] {
+    return reviveFilters(filters, columns).flatMap((revived, i) => {
+        const stored = filters[i] as AnyFilter;
+        const column = columns.find((c) => String(c.key) === revived.columnKey);
+        // A column that is gone, a custom filter, or nothing in it that looks like a date.
+        if (!column || column.filter || !holdsOptions(stored)) return [revived];
+        const value = (revived as AnyFilter).value as any[];
+        if (value.every((option, j) => option === stored.value[j])) return [revived];
+
+        const type = columnValueType(column, revived.columnKey, rows);
+        if (type === "date") return [revived];
+        if (type === "string") return [stored];
+        console.warn(
+            `av-grid: dropping stored filter for column "${revived.columnKey}": it was stored ` +
+                `by an earlier version, and there are no rows to tell a date from its text.`,
+        );
+        return [];
+    });
+}
+
+/**
+ * Turn what `JSON.parse` gave back into filters, reviving ISO date strings into `Date`s. For
+ * filters a host serialized itself: the grid's own storage marks its dates and does not guess.
  *
  * The reference replaced each option *object* with a bare `Date`, so a restored filter lost
  * its labels and `filtersMatch` had to accept two shapes to cope. Here the `Date` goes back
@@ -80,11 +158,24 @@ export function reviveFilters<R>(
     /** Needed only to find a custom filter's `deserialize`; omit for the built-in type. */
     columns?: readonly Column<R>[],
 ): Filter[] {
+    return reviveEach(filters, columns, (option, filter) =>
+        reviveValue(
+            option,
+            filter.displayFormat === "date" || filter.displayFormat === "dateTime",
+        ),
+    );
+}
+
+function reviveEach<R>(
+    filters: readonly any[],
+    columns: readonly Column<R>[] | undefined,
+    reviveOption: (option: any, filter: AnyFilter) => any,
+): Filter[] {
     return filters.map((filter) => {
         const f = filter as AnyFilter;
 
-        // A custom filter's value has whatever shape its own `getValue` gave it, so the date
-        // revival below — which assumes an options array — must not touch it. `deserialize` is
+        // A custom filter's value has whatever shape its own `getValue` gave it, so the revival
+        // below — which assumes an options array — must not touch it. `deserialize` is
         // the definition's chance to rebuild anything JSON could not carry.
         const definition = columns?.find((c) => String(c.key) === f.columnKey)?.filter;
         if (definition) {
@@ -94,10 +185,7 @@ export function reviveFilters<R>(
         }
 
         if (!Array.isArray(f.value)) return f;
-
-        const isDateFilter =
-            f.displayFormat === "date" || f.displayFormat === "dateTime";
-        return { ...f, value: f.value.map((v) => reviveValue(v, isDateFilter)) };
+        return { ...f, value: f.value.map((option) => reviveOption(option, f)) };
     });
 }
 
@@ -122,6 +210,15 @@ export function readStoredFilters<R>(
     persist: PersistFiltersOptions | undefined,
     columns?: readonly Column<R>[],
 ): Filter[] | undefined {
+    return loadStoredFilters(persist, (filters) => reviveFilters(filters, columns), columns);
+}
+
+/** `reviveUnmarked` reads a config from before dates were marked — only the grid has rows for it. */
+function loadStoredFilters<R>(
+    persist: PersistFiltersOptions | undefined,
+    reviveUnmarked: (filters: readonly any[]) => Filter[],
+    columns?: readonly Column<R>[],
+): Filter[] | undefined {
     const storage = resolveStorage(persist);
     if (!storage || !persist) return undefined;
 
@@ -129,12 +226,13 @@ export function readStoredFilters<R>(
         const raw = storage.getItem(filtersStorageKey(persist.name));
         if (!raw) return undefined;
         const config = JSON.parse(raw);
-        if (
-            config &&
-            config.configVersion === FILTERS_CONFIG_VERSION &&
-            Array.isArray(config.filters)
-        ) {
-            return reviveFilters(config.filters, columns);
+        if (config && Array.isArray(config.filters)) {
+            if (config.configVersion === FILTERS_CONFIG_VERSION) {
+                return reviveEach(config.filters, columns, unmarkDate);
+            }
+            if (config.configVersion === UNMARKED_DATES_VERSION) {
+                return reviveUnmarked(config.filters);
+            }
         }
     } catch (e) {
         // A corrupt or foreign config is not worth throwing over — the grid renders unfiltered
@@ -158,16 +256,18 @@ export function writeStoredFilters<R>(
     if (!storage || !persist) return;
 
     try {
-        const stored = columns
-            ? filters.map((filter) => {
-                  const definition = columns.find(
-                      (c) => String(c.key) === filter.columnKey,
-                  )?.filter;
-                  return definition?.serialize
-                      ? { ...filter, value: definition.serialize(filter.value) }
-                      : filter;
-              })
-            : filters;
+        const stored = filters.map((filter) => {
+            const definition = columns?.find(
+                (c) => String(c.key) === filter.columnKey,
+            )?.filter;
+            if (definition) {
+                return definition.serialize
+                    ? { ...filter, value: definition.serialize(filter.value) }
+                    : filter;
+            }
+            const f = filter as AnyFilter;
+            return holdsOptions(f) ? { ...f, value: f.value.map(markDate) } : f;
+        });
         storage.setItem(
             filtersStorageKey(persist.name),
             JSON.stringify({ configVersion: FILTERS_CONFIG_VERSION, filters: stored }),
@@ -302,7 +402,11 @@ export class FiltersModel<R> {
         // stored list is what this user last chose. Only when nothing is stored does the
         // option apply — which is also what makes `persistFilters` safe to add to an existing
         // grid without changing its first render.
-        const stored = readStoredFilters(model.options.persistFilters, this.columns);
+        const stored = loadStoredFilters(
+            model.options.persistFilters,
+            (filters) => reviveUnmarkedFilters(filters, this.columns, model.options.rows),
+            this.columns,
+        );
         if (stored) this.model.options.filters = this.restore(stored);
     }
 

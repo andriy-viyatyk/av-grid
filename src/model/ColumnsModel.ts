@@ -9,7 +9,7 @@
  */
 
 import { range } from "../core/utils";
-import { gatherByGroup, isChromeColumn, isPinnedLeft, trailingPinnedRight } from "../gridUtils";
+import { columnsEqual, gatherByGroup, isChromeColumn, isPinnedLeft, trailingPinnedRight } from "../gridUtils";
 import type { Column } from "../types";
 import { createSelectColumn } from "../view/SelectColumn";
 import type { AVGridModel } from "./AVGridModel";
@@ -74,14 +74,22 @@ export class ColumnsModel<R> {
     columnByKey = (columnKey: string): Column<R> | undefined =>
         this.model.options.columns.find((c) => String(c.key) === columnKey);
 
-    /** Replace the column set. The single funnel every column change goes through. */
+    /**
+     * Replace the column set. The single funnel every column change goes through.
+     *
+     * Columns equal to the current ones are applied but not reported. Not reported, so that a host
+     * echoing `onColumnsChange` straight back does not loop. Still applied, because a host may
+     * change a column object in place and pass the same array again, and that change is invisible
+     * to any comparison made here.
+     */
     setColumns = (columns: Column<R>[]): void => {
         // Same-group columns are gathered together, stably — the grouped order *is* the
         // column order, so `getColumns()`, `onColumnsChange` and the render all agree on it.
         columns = gatherByGroup(columns);
+        const changed = !columnsEqual(columns, this.model.options.columns);
         this.model.options.columns = columns;
         this.updateColumnsData(columns);
-        this.model.options.onColumnsChange?.(columns);
+        if (changed) this.model.options.onColumnsChange?.(columns);
     };
 
     updateColumns = (updateFunc: (columns: Column<R>[]) => Column<R>[]): void => {

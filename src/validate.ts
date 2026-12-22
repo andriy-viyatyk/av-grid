@@ -236,25 +236,137 @@ export function inferRowKeyProperty<R>(rows: readonly R[]): string | undefined {
  * is what `getState()` will show and what `onEdit` will report. Failing that, a key is
  * assigned per row *object* and remembered in a `WeakMap`, which survives sorting and
  * filtering (they reorder the same objects) but not a `setRows()` that rebuilds them.
+ *
+ * An `id` the grid chose by itself may turn out to repeat — the rows of a join, a log. Rows that
+ * share one would be deleted, checked and focused as one, so each of them gets the per-object key
+ * on top of its `id`, and the console says so once. Rows whose `id` is unique keep it as the key.
+ * Rows that all lack the `id` — another data set, usually — are not a mistake to warn about; they
+ * get the per-object key they would have had from the start.
  */
 export function inferGetRowKey<R>(rows: readonly R[]): (row: R) => string {
-    const candidate = inferRowKeyProperty(rows);
-    if (candidate !== undefined) {
-        return (row: R) => String((row as any)?.[candidate]);
-    }
-
     const assigned = new WeakMap<object, string>();
     let next = 0;
-    return (row: R): string => {
-        if (row === null || row === undefined) return "";
-        if (typeof row !== "object") return String(row);
-        let key = assigned.get(row as object);
+    const objectKey = (row: object): string => {
+        let key = assigned.get(row);
         if (key === undefined) {
             key = `r${next++}`;
-            assigned.set(row as object, key);
+            assigned.set(row, key);
         }
         return key;
     };
+
+    const property = inferRowKeyProperty(rows);
+    if (property === undefined) {
+        const getObjectKey = (row: R): string => {
+            if (row === null || row === undefined) return "";
+            return typeof row === "object" ? objectKey(row) : String(row);
+        };
+        inferredKeyChecks.set(getObjectKey, () => {}); // one key per object cannot repeat
+        return getObjectKey;
+    }
+
+    const propertyKey = (row: R): string => String((row as any)?.[property]);
+    let repeated: ReadonlySet<string> | undefined;
+    let warned = false;
+    const getRowKey = (row: R): string => {
+        const key = propertyKey(row);
+        if (!repeated?.has(key) || typeof row !== "object" || row === null) return key;
+        return MISSING_ID.has(key) ? objectKey(row) : `${key}~${objectKey(row)}`;
+    };
+    let checked: readonly R[] | undefined;
+    const check = (current: readonly R[], force = false): void => {
+        if (current === checked && !force) return;
+        checked = current;
+        repeated = isIncreasing(current, property)
+            ? undefined
+            : repeatedKeys(current, propertyKey);
+        if (!repeated || warned) return;
+        const shared = Array.from(repeated).find((key) => !MISSING_ID.has(key));
+        if (shared === undefined) return;
+        warned = true;
+        console.warn(
+            `av-grid: the rows were keyed by "${property}", but "${shared}" is the ` +
+                `"${property}" of more than one row. Rows that share one are told apart by object ` +
+                `instead, so their keys do not survive a setRows() that rebuilds them. ` +
+                `Pass \`getRowKey\` returning a unique string per row.`,
+        );
+    };
+    check(rows);
+    inferredKeyChecks.set(getRowKey, check);
+    return getRowKey;
+}
+
+/** What `String()` makes of an `id` that is not there. */
+const MISSING_ID: ReadonlySet<string> = new Set(["undefined", "null"]);
+
+/** The re-check behind each key function `inferGetRowKey` made — what tells one from a host's. */
+const inferredKeyChecks = new WeakMap<
+    object,
+    (rows: readonly any[], force?: boolean) => void
+>();
+
+/**
+ * Look for repeated ids in a row set the inferred key has not seen; with `force`, in one it has.
+ * Returns `false` when the key is the host's own, which is not the grid's to correct.
+ */
+export function recheckInferredRowKey<R>(
+    getRowKey: (row: R) => string,
+    rows: readonly R[],
+    force?: boolean,
+): boolean {
+    const check = inferredKeyChecks.get(getRowKey);
+    check?.(rows, force);
+    return check !== undefined;
+}
+
+/** Warn when a host's own `getRowKey` returns one key for two rows. Its word is still taken. */
+export function warnOnRepeatedRowKeys<R>(
+    getRowKey: (row: R) => string,
+    rows: readonly R[],
+): void {
+    let repeated: ReadonlySet<string> | undefined;
+    try {
+        repeated = repeatedKeys(rows, getRowKey);
+    } catch {
+        // A diagnostic. A `getRowKey` that throws on some row says so itself, where it is used.
+        return;
+    }
+    if (!repeated) return;
+    console.warn(
+        `av-grid: \`getRowKey\` returned "${[...repeated][0]}" for more than one row. ` +
+            `Selection, focus, editing and deleting address rows by key, so those rows are ` +
+            `treated as one. Return a unique string per row.`,
+    );
+}
+
+/** The keys more than one row has, or `undefined` when there are none. */
+function repeatedKeys<R>(
+    rows: readonly R[],
+    keyOf: (row: R) => string,
+): ReadonlySet<string> | undefined {
+    const seen = new Set<string>();
+    let repeated: Set<string> | undefined;
+    for (const row of rows) {
+        if (row === null || row === undefined) continue;
+        const key = keyOf(row);
+        if (seen.has(key)) (repeated ??= new Set()).add(key);
+        else seen.add(key);
+    }
+    return repeated;
+}
+
+/**
+ * Numbers that only go up cannot repeat. The usual `id`, and it is answered without a `Set` —
+ * half a millisecond per 100,000 rows instead of ten, on every `setRows()`.
+ */
+function isIncreasing(rows: readonly any[], property: string): boolean {
+    let last = -Infinity;
+    for (const row of rows) {
+        const value = row?.[property];
+        if (typeof value !== "number" || !(value > last)) return false;
+        last = value;
+    }
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -466,7 +578,7 @@ function withDetectedWidths<R>(
     if (!columns.some((c) => c.width === undefined)) return columns;
 
     const limit = Math.min(rows.length, INFERENCE_SAMPLE);
-    return columns.map((column) => {
+    const measured = columns.map((column) => {
         if (column.width !== undefined) return column;
 
         const values: unknown[] = [];
@@ -486,6 +598,8 @@ function withDetectedWidths<R>(
         const name = column.name ?? String(column.key);
         return { ...column, width: widthForValues(values, name) };
     });
+    // Nothing could be measured: the same array, so nothing downstream takes it for a new set.
+    return measured.some((column, i) => column !== columns[i]) ? measured : columns;
 }
 
 /**

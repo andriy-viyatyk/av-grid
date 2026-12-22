@@ -2921,3 +2921,122 @@ describe("headerHeight — a header that does not grow with the rows", () => {
         // At create time only — `setOptions` does not validate `rowHeight` either; parity.
     });
 });
+
+describe("another data set in one call", () => {
+    it("checks and measures the new columns against the rows they came with", () => {
+        const grid = create<any>({ rows: people });
+        grid.setOptions({
+            columns: [{ key: "city" }, { key: "size", dataType: "number" }],
+            rows: [{ city: "Llanfairpwllgwyngyll", size: 3 }],
+        });
+
+        expect(grid.getColumns().map((c) => c.key)).toEqual(["city", "size"]);
+        expect(grid.getColumns()[0].width).toBe("Llanfairpwllgwyngyll".length * 8 + 20);
+        expect(grid.getVisibleRows()).toEqual([{ city: "Llanfairpwllgwyngyll", size: 3 }]);
+    });
+
+    it("tells the new rows apart when they have none of the ids the old ones had", () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const grid = create<any>({ rows: people });
+        grid.setOptions({
+            columns: [{ key: "city" }],
+            rows: [{ city: "Paris" }, { city: "Rome" }],
+        });
+        expect(grid.model.rowKeyAt(0)).not.toBe(grid.model.rowKeyAt(1));
+        expect(warn).not.toHaveBeenCalled();
+        warn.mockRestore();
+    });
+
+    it("never runs a new column's hooks over the old rows", () => {
+        const seen: any[] = [];
+        const grid = create<any>({ rows: people, searchString: "a" });
+        const visible = vi.fn();
+        grid.setOptions({ onVisibleRowsChange: visible });
+        const next = [{ city: "Paris" }, { city: "Rome" }];
+
+        grid.setOptions({
+            columns: [
+                {
+                    key: "city",
+                    formatValue: (_c: any, row: any) => {
+                        seen.push(row);
+                        return row.city.toUpperCase();
+                    },
+                },
+            ],
+            rows: next,
+        });
+
+        expect(seen.every((row) => next.includes(row))).toBe(true);
+        expect(grid.getVisibleRows()).toEqual([next[0]]);
+        expect(visible).toHaveBeenCalledTimes(1);
+    });
+
+    it("keys the new rows by the getRowKey that came with them", () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const grid = create<any>({ rows: people });
+        grid.setOptions({
+            rows: [
+                { id: 1, line: 1 },
+                { id: 1, line: 2 },
+            ],
+            columns: [{ key: "line" }],
+            getRowKey: (row: any) => `${row.id}-${row.line}`,
+        });
+        expect([grid.model.rowKeyAt(0), grid.model.rowKeyAt(1)]).toEqual(["1-1", "1-2"]);
+        expect(warn).not.toHaveBeenCalled();
+        warn.mockRestore();
+    });
+
+    it("still names a column that neither the old rows nor the new ones have", () => {
+        const grid = create<any>({ rows: people });
+        expect(() =>
+            grid.setOptions({ columns: [{ key: "ctiy" }], rows: [{ city: "Paris" }] }),
+        ).toThrow(/Unknown column "ctiy"\. Available columns: city\./);
+        // Nothing was applied: the grid still shows what it had.
+        expect(grid.getRows()).toBe(people);
+    });
+
+    it("refuses rows that are not an array before it touches the columns", () => {
+        const grid = create<any>({ rows: people });
+        const before = grid.getColumns();
+        expect(() =>
+            grid.setOptions({ columns: [{ key: "name" }], rows: {} as any }),
+        ).toThrow(/rows must be an array/);
+        expect(grid.getColumns()).toBe(before);
+    });
+});
+
+describe("setColumns with the columns the grid already has", () => {
+    it("applies a column changed in place, and reports only a different set", () => {
+        const onColumnsChange = vi.fn();
+        const grid = create({
+            rows: people,
+            columns: [{ key: "name", width: 100 }, { key: "active", width: 60 }],
+            onColumnsChange,
+        });
+
+        grid.getColumns()[1].hidden = true;
+        grid.setColumns(grid.getColumns());
+        expect(grid.getState().columnCount).toBe(1);
+        expect(onColumnsChange).not.toHaveBeenCalled();
+
+        grid.setColumns([{ key: "name", width: 90 }]);
+        expect(onColumnsChange).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe("a host's getRowKey that repeats", () => {
+    it("is warned about once, and still used", () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const grid = create({ rows: [] as typeof people, getRowKey: () => "same" });
+        expect(warn).not.toHaveBeenCalled();
+
+        grid.setRows(people);
+        grid.setRows([...people]);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn.mock.calls[0][0]).toMatch(/`getRowKey` returned "same" for more than one row/);
+        expect(grid.model.rowKeyAt(1)).toBe("same");
+        warn.mockRestore();
+    });
+});

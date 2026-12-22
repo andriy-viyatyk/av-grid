@@ -112,8 +112,9 @@ wrapper sends `setOptions({ sort })` → **the core compares by value, finds no 
 One extra render, no second callback, no loop.
 
 That holds because each setter guards on value, not identity — `SortColumnModel` element by
-element (which is what makes the `multiSort` array echo terminate too), `FiltersModel` filter by
-filter, `SelectedModel` on set membership, `FocusModel` field by field. `src/react/AVGridReact.test.tsx` pins all four round trips and
+element (which is what makes the `multiSort` array echo terminate too), `ColumnsModel` column by
+column (so `columns` with `onColumnsChange` round-trips as well), `FiltersModel` filter by
+filter, `SelectedModel` on set membership, `FocusModel` field by field. `src/react/AVGridReact.test.tsx` pins these round trips and
 `src/model/FocusModel.test.ts` pins the focus guard directly, because an echo loop is exactly what
 would appear if one of those guards were ever dropped.
 

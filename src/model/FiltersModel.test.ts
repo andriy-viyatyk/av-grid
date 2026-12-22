@@ -355,6 +355,92 @@ describe("FiltersModel", () => {
             expect(names(restored)).toHaveLength(3);
         });
 
+        describe("text that looks like a date", () => {
+            const iso = "2026-01-01T00:00:00.000Z";
+            const textRows = rows.map((r) => ({ ...r, due: r.due.toISOString() }) as any);
+            const persist = (storage: FilterStorage) => ({
+                persistFilters: { name: "due", storage },
+            });
+            /** What the grid wrote before it marked its dates. */
+            const oldConfig = (...filters: any[]) =>
+                makeStorage({
+                    [filtersStorageKey("due")]: JSON.stringify({ configVersion: "1", filters }),
+                });
+            const oldDue = {
+                columnKey: "due",
+                type: "options",
+                displayFormat: "date",
+                value: [{ value: iso, label: "1 Jan" }],
+            };
+
+            it.each([
+                ["strings", textRows],
+                ["Dates", rows],
+            ])("finds its rows again after a reload, in a column of %s", (_what, data) => {
+                const storage = makeStorage();
+                const first = makeModel({ rows: data, ...persist(storage) });
+                first.model.models.filters.applyFilter({
+                    columnKey: "due",
+                    value: [{ value: data[0].due, label: "1 Jan" }],
+                });
+                expect(names(first.model)).toEqual(["Ada", "Alan"]);
+
+                const { model: restored } = makeModel({ rows: data, ...persist(storage) });
+                expect(names(restored)).toEqual(["Ada", "Alan"]);
+                // The same filter, without a trace of how it was stored.
+                expect(restored.models.filters.getFilters()).toEqual(
+                    first.model.models.filters.getFilters(),
+                );
+            });
+
+            it("does not need the rows to be there yet", () => {
+                const storage = makeStorage();
+                makeModel(persist(storage)).model.models.filters.applyFilter({
+                    columnKey: "due",
+                    value: [rows[0].due],
+                });
+
+                const { model } = makeModel({ rows: [], ...persist(storage) });
+                model.setRows(rows);
+                expect(names(model)).toEqual(["Ada", "Alan"]);
+            });
+
+            it.each([
+                ["strings", textRows],
+                ["Dates", rows],
+            ])("reads the older format by what the column holds: %s", (_what, data) => {
+                const { model } = makeModel({ rows: data, ...persist(oldConfig(oldDue)) });
+                expect(names(model)).toEqual(["Ada", "Alan"]);
+            });
+
+            it("drops an older filter no row can explain, and keeps the others", () => {
+                const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+                const status = { columnKey: "status", type: "options", value: ["open"] };
+                const { model } = makeModel({
+                    rows: [],
+                    ...persist(oldConfig(oldDue, status)),
+                });
+                expect(model.models.filters.getFilters().map((f) => f.columnKey)).toEqual([
+                    "status",
+                ]);
+                expect(warn).toHaveBeenCalledTimes(1);
+                expect(warn.mock.calls[0][0]).toContain('stored filter for column "due"');
+                warn.mockRestore();
+            });
+
+            it("keeps an invalid Date invalid instead of making it 1970", () => {
+                const storage = makeStorage();
+                const options = { name: "due", storage };
+                writeStoredFilters(
+                    [{ columnKey: "due", type: "options", value: [new Date(NaN)] } as Filter],
+                    options,
+                );
+                const [filter] = readStoredFilters(options)! as any[];
+                expect(filter.value[0].value).toBeInstanceOf(Date);
+                expect(filter.value[0].value.getTime()).toBeNaN();
+            });
+        });
+
         it("discards a config written by an older version", () => {
             const storage = makeStorage({
                 [filtersStorageKey("old")]: JSON.stringify({

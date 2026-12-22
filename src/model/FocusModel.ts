@@ -756,7 +756,14 @@ export class FocusModel<R> {
         if (e.ctrlKey && e.code === "KeyA" && rows.length && columns.length) {
             e.preventDefault();
             e.stopPropagation();
-            this.selectRange(0, 0, rows.length - 1, columns.length - 1);
+            // From the first data column: chrome is not focusable, and a selection that started
+            // on the checkbox would put a paste one column off.
+            this.selectRange(
+                0,
+                this.model.data.firstDataColumnIndex,
+                rows.length - 1,
+                columns.length - 1,
+            );
             return;
         }
 

@@ -853,3 +853,34 @@ describe("the callback classification", () => {
         expect(new Set(keys).size).toBe(keys.length);
     });
 });
+
+// ===========================================================================================
+// Two props at once, and props that come back
+// ===========================================================================================
+
+describe("changes that used to unmount the page", () => {
+    it("takes another data set: new columns and new rows in one commit", () => {
+        const view = render(<AVGridReact<any> rows={rows} columns={columns as Column[]} />);
+        view.rerender(
+            <AVGridReact<any> rows={[{ city: "Paris" }]} columns={[{ key: "city" }]} />,
+        );
+        expect(view.container.querySelector(".avg-grid")).not.toBeNull();
+    });
+
+    it("stops at the echo of onColumnsChange, also for a column with nothing to measure", () => {
+        const made = spyOnCreate();
+        let renders = 0;
+        function Host() {
+            const [cols, setCols] = useState<Column<Row>[]>(columns);
+            renders++;
+            return <AVGridReact<Row> rows={[]} columns={cols} onColumnsChange={setCols} />;
+        }
+        render(<Host />);
+
+        act(() => {
+            made[0]!.model.events.onColumnResize.send({ columnKey: "score", width: 90 });
+        });
+        expect(made[0]!.getColumns().map((c) => c.width)).toEqual([undefined, 90]);
+        expect(renders).toBeLessThan(5);
+    });
+});

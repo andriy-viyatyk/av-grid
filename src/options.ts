@@ -54,6 +54,9 @@ export interface AVGridOptions<R = any> {
      * Inferred when omitted: an `id` or `key` property if the rows have one, otherwise an
      * identity assigned per row object on first sight. The inferred form is stable across
      * sorting and filtering but not across a `setRows()` that rebuilds the row objects.
+     *
+     * Keys must be unique. Rows that repeat an inferred `id` are told apart by object, with a
+     * warning; rows that repeat a key returned from here are treated as one row.
      */
     getRowKey?: ((row: R) => string) | undefined;
 
@@ -666,7 +669,10 @@ export interface AVGridOptions<R = any> {
     onFiltersChange?: ((filters: Filter[]) => void) | undefined;
     onColumnResize?: ((columnKey: string, width: number) => void) | undefined;
     onColumnsReorder?: ((sourceKey: string, targetKey: string) => void) | undefined;
-    /** Fires after any change to the column set, whatever caused it. */
+    /**
+     * Fires after any change to the column set, whatever caused it. Setting columns equal to the
+     * current ones is not a change, so an echo cannot loop.
+     */
     onColumnsChange?: ((columns: Column<R>[]) => void) | undefined;
     /** Initial viewport offset, applied after the first measured paint. */
     initialScroll?: { top: number; left: number } | undefined;

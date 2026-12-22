@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { csvToRecords, recordsToCsv } from "./csv";
+import { clipboardToRecords, csvToRecords, recordsToCsv } from "./csv";
 
 describe("recordsToCsv", () => {
     it("writes a header row and one row per record", () => {
@@ -169,5 +169,30 @@ describe("round trip", () => {
             ["has\ttab", "has\nnewline"],
             ["", "trailing space "],
         ]);
+    });
+});
+
+describe("clipboardToRecords", () => {
+    it("keeps a blank line as a row, and drops only the line ending that closes the text", () => {
+        expect(clipboardToRecords("a1\r\n\r\na3\r\n")).toEqual([["a1"], [""], ["a3"]]);
+        expect(clipboardToRecords("a1\n\n")).toEqual([["a1"], [""]]);
+        expect(clipboardToRecords("\na2")).toEqual([[""], ["a2"]]);
+        expect(clipboardToRecords("a1")).toEqual([["a1"]]);
+    });
+
+    it("reads blank text as blank cells", () => {
+        expect(clipboardToRecords("\n")).toEqual([[""]]);
+        expect(clipboardToRecords("\t\n\t\n")).toEqual([
+            ["", ""],
+            ["", ""],
+        ]);
+    });
+
+    it("counts a quoted empty cell at the very end", () => {
+        expect(clipboardToRecords('a1\n""')).toEqual([["a1"], [""]]);
+    });
+
+    it("leaves csvToRecords lenient: blank lines are skipped there", () => {
+        expect(csvToRecords("a1\n\na3\n")).toEqual([["a1"], ["a3"]]);
     });
 });

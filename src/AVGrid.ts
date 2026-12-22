@@ -461,13 +461,17 @@ export class AVGrid<R = any> {
      * engine reuses every cell element that is still on screen.
      */
     setRows(rows: readonly R[]): void {
+        this.requireRows(rows);
+        if (!this.alive("grid.setRows()")) return;
+        this.model.setRows(rows);
+    }
+
+    private requireRows(rows: readonly R[]): void {
         if (!Array.isArray(rows)) {
             throw new AVGridError(
                 `grid.setRows(rows): rows must be an array. Pass [] to empty the grid.`,
             );
         }
-        if (!this.alive("grid.setRows()")) return;
-        this.model.setRows(rows);
     }
 
     getColumns(): Column<R>[] {
@@ -476,14 +480,23 @@ export class AVGrid<R = any> {
 
     setColumns(columns: Column<R>[]): void {
         if (!this.alive("grid.setColumns()")) return;
-        this.model.setColumns(
-            validateColumns<R>(
-                columns,
-                this.model.options.rows,
-                this.knownColumnKeys(),
-                Boolean(this.model.options.externalFilter),
-            ),
+        this.applyColumns(columns, this.model.options.rows);
+    }
+
+    /**
+     * Replace the columns and the rows together: the columns are checked, measured, sorted by and
+     * filtered by against the rows they came with, never against the ones on their way out.
+     */
+    private applyColumns(columns: Column<R>[], rows: readonly R[]): void {
+        const checked = validateColumns<R>(
+            columns,
+            rows,
+            this.knownColumnKeys(),
+            Boolean(this.model.options.externalFilter),
         );
+        // The rows first, because applying the columns is what runs the row pipeline.
+        this.model.options.rows = rows;
+        this.model.setColumns(checked);
     }
 
     /** The keys the grid already has — columns it has accepted once stay acceptable. */
@@ -937,6 +950,7 @@ export class AVGrid<R = any> {
      */
     setOptions(options: Partial<AVGridOptions<R>>): void {
         if (!this.alive("grid.setOptions()")) return;
+        if (options.rows) this.requireRows(options.rows);
 
         // Before the columns: a `match`-less filter definition is legal only under
         // `externalFilter`, so the flag must be current when columns are validated — and
@@ -977,9 +991,15 @@ export class AVGrid<R = any> {
             );
         }
 
-        // Order matters: columns first, because row filtering matches against them.
-        if ("columns" in options && options.columns) this.setColumns(options.columns);
-        if ("rows" in options && options.rows) this.setRows(options.rows);
+        // A new data set may bring its own key, and its rows are keyed as soon as they are applied.
+        if (options.getRowKey) this.model.options.getRowKey = options.getRowKey;
+
+        // Order matters: columns and rows first, because row filtering matches against them.
+        if (options.columns) {
+            this.applyColumns(options.columns, options.rows ?? this.model.options.rows);
+        } else if (options.rows) {
+            this.setRows(options.rows);
+        }
         if ("searchString" in options) this.setSearchString(options.searchString);
         if ("filters" in options) this.setFilters(options.filters);
         // `multiSort` before `sort`: the arity of the incoming sort is validated against the

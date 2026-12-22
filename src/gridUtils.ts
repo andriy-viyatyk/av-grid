@@ -70,10 +70,7 @@ export function formatDisplayValue(
             if (value instanceof Date) {
                 return value.toLocaleString();
             }
-            if (value || typeof value === "boolean") {
-                return value.toString();
-            }
-            break;
+            return String(value);
         case "date":
         case "dateTime": {
             if (value instanceof Date) {
@@ -445,6 +442,28 @@ export function sortEquals(
 }
 
 /**
+ * The same columns, in the same order? Each pair is compared property by property and not deeper:
+ * `render` and the other hooks are functions, so their identity is all there is to compare.
+ *
+ * `ColumnsModel.setColumns` reports a change by this. It is to `onColumnsChange` what `sortEquals`
+ * is to `onSortChange`: without it, a host that sends the reported columns back never stops.
+ */
+export function columnsEqual<R>(
+    a: readonly Column<R>[],
+    b: readonly Column<R>[],
+): boolean {
+    return a.length === b.length && a.every((column, i) => sameColumn(column, b[i]));
+}
+
+function sameColumn(a: Record<string, any>, b: Record<string, any>): boolean {
+    if (a === b) return true;
+    return (
+        Object.keys(a).every((key) => Object.is(a[key], b[key])) &&
+        Object.keys(b).every((key) => key in a || b[key] === undefined)
+    );
+}
+
+/**
  * Left pinning is one question split in two — this one is **geometry**: is the column in the
  * left sticky band? Both spellings put it there. Everything positional asks this: the engine's
  * `stickyLeft` count, the `data-pinned` attribute, `draggable` (a sticky column cannot be
@@ -518,7 +537,12 @@ export function rowsToCsvText<R>(
     });
 }
 
-/** Coerce an edited value to the column's `dataType`. Used when no `validate` is supplied. */
+/**
+ * Coerce an edited value to the column's `dataType`. Used when no `validate` is supplied.
+ *
+ * A number column always gets a number from text: `0` when the text is not one, and `0` when it is
+ * empty. `undefined` is not text — it is what the Delete key passes — and clears the cell.
+ */
 export function defaultValidate<R>(col: Column<R>, _row: R, val: any): any {
     switch (col.dataType) {
         case "boolean":
@@ -529,8 +553,9 @@ export function defaultValidate<R>(col: Column<R>, _row: R, val: any): any {
                 ? false
                 : Boolean(val);
         case "number": {
+            if (val === undefined) return null;
             const n = Number(val);
-            return isNaN(n) ? null : n;
+            return isNaN(n) ? 0 : n;
         }
         default:
             // `freeText` turns the options into suggestions, so a value outside them is not a

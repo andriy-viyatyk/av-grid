@@ -13,12 +13,16 @@
  */
 
 import { filterRows } from "../gridUtils";
+import { recheckInferredRowKey, warnOnRepeatedRowKeys } from "../validate";
 import type { SortColumn, SortDirection } from "../types";
 import type { AVGridDataChangeEvent } from "./AVGridData";
 import type { AVGridModel } from "./AVGridModel";
 
 export class RowsModel<R> {
     readonly model: AVGridModel<R>;
+
+    /** A host's own `getRowKey` is checked once, on the first rows there are. */
+    private hostKeysChecked = false;
 
     constructor(model: AVGridModel<R>) {
         this.model = model;
@@ -87,8 +91,23 @@ export class RowsModel<R> {
         this.model.update({ rows: [0] });
     };
 
+    /**
+     * Do two rows share a key? Asked once per row set. A key the grid inferred is corrected
+     * (see `inferGetRowKey`); a host's own only gets a warning, so one look is enough for it.
+     *
+     * `force` looks at the current set again: an `id` typed into a cell is not a new row set.
+     */
+    checkRowKeys = (force = false): void => {
+        const { rows, getRowKey } = this.model.options;
+        if (recheckInferredRowKey(getRowKey, rows, force)) return;
+        if (this.hostKeysChecked || !rows.length) return;
+        this.hostKeysChecked = true;
+        warnOnRepeatedRowKeys(getRowKey, rows);
+    };
+
     /** Re-run filter → sort and hand the result to the render layer. */
     updateRows = (): void => {
+        this.checkRowKeys();
         // Before the freeze check: what a cell highlights is a function of the search string,
         // not of which rows are on screen, and a frozen grid is still painting them.
         this.model.syncSearchWords();

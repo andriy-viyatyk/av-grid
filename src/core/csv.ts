@@ -117,9 +117,14 @@ export function recordsToCsv(
  * - **relax_quotes** — a quote that appears mid-field is treated as literal text rather than
  *   an error, and text after a closing quote is appended rather than rejected.
  * - **relax_column_count** — rows may differ in length; nothing is padded or truncated.
- * - **skip_empty_lines** — a line that yields a single empty field is dropped.
+ * - **skip_empty_lines** — a line that yields a single empty field is dropped, unless
+ *   `keepBlankLines` is set. Then only the line ending that closes the text adds no row.
  */
-function parseDelimited(text: string, delimiter: string): string[][] {
+function parseDelimited(
+    text: string,
+    delimiter: string,
+    keepBlankLines = false,
+): string[][] {
     const rows: string[][] = [];
     let row: string[] = [];
     let field = "";
@@ -137,7 +142,7 @@ function parseDelimited(text: string, delimiter: string): string[][] {
     const endRow = () => {
         endField();
         // skip_empty_lines
-        if (!(row.length === 1 && row[0] === "")) {
+        if (keepBlankLines || !(row.length === 1 && row[0] === "")) {
             rows.push(row);
         }
         row = [];
@@ -193,8 +198,20 @@ function parseDelimited(text: string, delimiter: string): string[][] {
         i += 1;
     }
 
-    endRow();
+    // The text ended with a line ending: it closed the last row, and no other row follows it.
+    const closed = rows.length > 0 && row.length === 0 && !fieldStarted;
+    if (!keepBlankLines || !closed) endRow();
     return rows;
+}
+
+/**
+ * The cells of a tab-separated clipboard text, one array per line.
+ *
+ * A blank line is a row here: it is how a copied column writes its blank cell, and dropping it
+ * would move every value below it up. `csvToRecords` keeps the lenient reading for its callers.
+ */
+export function clipboardToRecords(text: string): string[][] {
+    return parseDelimited(text, "\t", true);
 }
 
 export function csvToRecords(

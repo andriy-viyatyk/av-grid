@@ -608,12 +608,12 @@ describe("pasting", () => {
         g.selectRange(0, 0, 1, 1);
         g.pasteText("Ada\t36\nGrace\tnope\n");
 
-        // "nope" is not a number, so the number column takes null rather than the string.
+        // "nope" is not a number, so the number column takes 0 rather than the string.
         expect(edits).toEqual([
             "name:Ada",
             "score:36",
             "name:Grace",
-            "score:null",
+            "score:0",
         ]);
     });
 
@@ -636,6 +636,59 @@ describe("pasting", () => {
 
         expect(dirty).toHaveLength(1);
         expect(dirty[0]).toEqual({ all: true });
+    });
+
+    it("keeps a blank cell in its row instead of moving the values below it up", () => {
+        const g = grid(4);
+        g.focusCell(0, 0);
+        g.pasteText("a1\r\n\r\na3\r\n");
+
+        expect(g.getRows().map((r) => r.name)).toEqual(["a1", "", "a3", "Row 4"]);
+        expect(g.getSelection()?.rowRange).toEqual([0, 2]);
+    });
+
+    it("clears the cells when what was copied is blank", () => {
+        const g = grid(3);
+        g.focusCell(0, 0);
+        g.pasteText("\t\n");
+
+        expect(g.getRows().map((r) => [r.name, r.score])).toEqual([
+            ["", 0],
+            ["Row 2", 20],
+            ["Row 3", 30],
+        ]);
+    });
+
+    it("takes the width of the widest line, and blanks the rest of a short one", () => {
+        const g = grid(3);
+        g.focusCell(0, 0);
+        // The first line is a blank row of a two-column copy that lost its tab on the way.
+        g.pasteText("\nAda\t36\n");
+
+        expect(g.getRows().map((r) => [r.name, r.score])).toEqual([
+            ["", 0],
+            ["Ada", 36],
+            ["Row 3", 30],
+        ]);
+    });
+
+    it("writes 0 for text that is not a number, and for a blank, in a number column", () => {
+        const g = grid(3);
+        g.selectRange(0, 1, 2, 1);
+        g.pasteText("1,234\n\n7\n");
+        expect(g.getRows().map((r) => r.score)).toEqual([0, 0, 7]);
+    });
+
+    it("lands beside the checkbox column, never on it", () => {
+        const g = grid(3, { selectColumn: true });
+        g.selectRange(0, 0, 0, 2);
+        g.pasteText("Ada\t36\n");
+        expect([g.getRows()[0].name, g.getRows()[0].score]).toEqual(["Ada", 36]);
+
+        // The checkbox alone holds no value, so there is nothing to paste into.
+        g.focusCell(1, 0);
+        expect(g.pasteText("Grace")).toBe(false);
+        expect(g.getRows()[1].name).toBe("Row 2");
     });
 
     it("does nothing without a selection", () => {
@@ -668,6 +721,20 @@ describe("the round trip", () => {
         expect(g.getRows()[4].note).toBe(g.getRows()[0].note);
         expect(g.getRows()[5].note).toBe("plain");
         expect(g.getSelection()?.rowRange).toEqual([4, 5]);
+    });
+
+    it("changes nothing when everything is copied and pasted onto itself", () => {
+        const onEdit = vi.fn();
+        const g = grid(3, { selectColumn: true, onEdit });
+        g.element.dispatchEvent(
+            new KeyboardEvent("keydown", { bubbles: true, code: "KeyA", ctrlKey: true }),
+        );
+        // The checkbox column is not data, so the selection starts after it.
+        expect(g.getSelection()?.colRange).toEqual([1, 4]);
+
+        expect(g.pasteText(g.getSelectionText())).toBe(false);
+        expect(onEdit).not.toHaveBeenCalled();
+        expect(g.getRows()).toEqual(rows(3));
     });
 
     it("round-trips a whole multi-column block", () => {
