@@ -294,6 +294,8 @@ copy and static-shape checks pass.
 **DOM focus lands on the root from any press inside the grid**, a header and the empty area included,
 because the keyboard is bound to the root. It is the first thing `pointerdown` does, and skips only a press that lands on a control which takes
 focus itself, because stealing it there would close the editor the press was opening.
+The `mousedown` that follows hands the focus of a header press to the viewport, and it goes back to the root in a timer.
+Never during the press: Chromium then starts no drag, and columns could not be reordered.
 
 **The row highlight reads `pointermove`, not `mousemove`.** `onCellPointerDown` calls `preventDefault()` to
 stop the browser starting a text selection, and that suppresses the compatibility mouse events for the

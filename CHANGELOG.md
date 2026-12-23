@@ -3,6 +3,13 @@
 Both packages of this repository, `av-grid` and `av-render-grid`, always have the same version number.
 Earlier versions have [their tags](https://github.com/andriy-viyatyk/av-grid/tags) and no notes here.
 
+## 2.16.1
+
+### Fixed
+
+- A column could not be dragged to another place: 2.16.0 moved the focus during the press on the header, and
+  Chromium starts no drag from such a press.
+
 ## 2.16.0
 
 Most of this release is about values and focus that ended up in the wrong place. Nothing has to be changed

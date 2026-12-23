@@ -492,10 +492,24 @@ describe("the focused cell, for a screen reader", () => {
         );
     });
 
-    it("keeps the browser's focus on the root after a press on a header", () => {
+    it("keeps the browser's focus on the root after a press on a header", async () => {
         const g = grid();
         g.render.container.focus();
+        // Not at once: Chromium starts no drag from a press that moved the focus on, and a
+        // column could then not be reordered.
+        expect(document.activeElement).toBe(g.render.container);
+        await new Promise((resolve) => setTimeout(resolve));
         expect(document.activeElement).toBe(g.element);
+    });
+
+    it("does not take the focus back from what got it right after that press", async () => {
+        const g = grid();
+        const input = document.body.appendChild(document.createElement("input"));
+        g.render.container.focus();
+        input.focus();
+        await new Promise((resolve) => setTimeout(resolve));
+        expect(document.activeElement).toBe(input);
+        input.remove();
     });
 });
 

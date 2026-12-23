@@ -14,6 +14,7 @@
  * model does.
  */
 
+import { activeElementOf } from "../core/utils";
 import { isChromeColumn } from "../gridUtils";
 import type { AVGridModel } from "../model/AVGridModel";
 import type { RenderGrid } from "av-render-grid";
@@ -89,6 +90,9 @@ export class GridInteractions<R> {
     private hasPointer = false;
     private hoverRaf?: number;
 
+    /** The focus on its way back from the viewport to the root. */
+    private viewportFocusTimer?: ReturnType<typeof setTimeout>;
+
     constructor(model: AVGridModel<R>, grid: RenderGrid) {
         this.model = model;
         this.grid = grid;
@@ -136,6 +140,7 @@ export class GridInteractions<R> {
         this.root.removeEventListener("paste", this.onPaste);
         this.stopResize();
         this.endSelect();
+        clearTimeout(this.viewportFocusTimer);
         if (this.hoverRaf !== undefined) {
             cancelAnimationFrame(this.hoverRaf);
             this.hoverRaf = undefined;
@@ -202,9 +207,17 @@ export class GridInteractions<R> {
      * The mouse press that follows gives the focus to the viewport, the nearest element around a
      * header that can have it. It belongs to the root, which is what a screen reader is told about
      * and where the menu key looks for the focused cell.
+     *
+     * After the press, never during it: Chromium takes a focus that moves on while the press gives
+     * it away for a handled press, and then no drag starts, so a column could not be reordered.
+     * Keys lose nothing meanwhile, because the viewport is inside the root.
      */
     private onViewportFocus = (): void => {
-        this.root.focus({ preventScroll: true });
+        clearTimeout(this.viewportFocusTimer);
+        this.viewportFocusTimer = setTimeout(() => {
+            this.viewportFocusTimer = undefined;
+            if (activeElementOf(this.root) === this.grid.container) this.root.focus({ preventScroll: true });
+        });
     };
 
     // -----------------------------------------------------------------------
